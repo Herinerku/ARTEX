@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""artex-policy: run ARTEX in a named operational mode, or a release workflow.
+
+Composes ARTEX's existing per-task guardrails (target_gate, exact_domain
+allow-whitelist, deny constraints) into the three blueprint modes (research /
+assessment / laboratory) and the staged release-security workflow.
+
+Auth (no secrets in argv): set one of ARTEX_TOKEN, ARTEX_JWT_KEY (path to
+jwt.key), ARTEX_JWT_KEY_DIR, or ARTEX_PASSWORD. Base URL: ARTEX_BASE
+(default http://localhost:8787) or --base.
+
+Examples:
+  # Reproduce the ONYX recon run as a repeatable, gated operation:
+  python3 scripts/policy/cli.py run --mode assessment \\
+      --scope plts.ai,www.plts.ai --goal "recon baseline of the app"
+
+  # Dry-run the release pipeline (no tasks created):
+  python3 scripts/policy/cli.py release --scope staging.example.com --dry-run
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import api as api_mod       # noqa: E402
+import modes as modes_mod   # noqa: E402
+import runner as runner_mod  # noqa: E402
+
+DEFAULT_WORKFLOW = os.path.join(_HERE, "workflows", "release.json")
+
+
+def _split(csv: str):
+    return [x.strip() for x in (csv or "").split(",") if x.strip()]
+
+
+def _profiles(arg: str):
+    return [int(x) for x in _split(arg)] or None
+
+
+def _client(args) -> api_mod.ArtexApi:
+    base = args.base or api_mod.DEFAULT_BASE
+    token = api_mod.resolve_token(base)
+    return api_mod.ArtexApi(base, token)
+
+
+def cmd_modes(args) -> int:
+    modes = modes_mod.load_modes()
+    for name, m in modes.items():
+        print(f"{name:12} target_gate={str(m.get('target_gate', False)):5} "
+              f"scope={'required' if m.get('require_scope') else 'optional':8} "
+              f"noise~{m.get('recommended_noise_profile', '-')}  {m.get('summary', '')}")
+    return 0
+
+
+def cmd_run(args) -> int:
+    if args.dry_run:
+        body, constraints = modes_mod.build_task_body(
+            args.mode, _split(args.scope), args.goal,
+            llm_profile_ids=_profiles(args.llm_profiles),
+            timeout_seconds=args.timeout,
+        )
+        print(json.dumps({"POST /api/tasks": body, "constraints": constraints}, indent=2))
+        return 0
+
+    gate_cfg = {"fail_on_severity": args.fail_on} if args.fail_on else None
+    res = runner_mod.run_mode(
+        _client(args),
+        mode=args.mode,
+        scope_hosts=_split(args.scope),
+        goal=args.goal,
+        llm_profile_ids=_profiles(args.llm_profiles),
+        timeout_seconds=args.timeout,
+        gate_cfg=gate_cfg,
+        report_dir=args.report_dir,
+    )
+    print(json.dumps({k: res[k] for k in ("task_id", "status", "mode", "gate", "report_path")}, indent=2))
+    g = res["gate"]
+    return 0 if (g["passed"] or not g["blocking"]) else 2
+
+
+def cmd_release(args) -> int:
+    wf = runner_mod.load_workflow(args.workflow)
+    ctx = {"scope": ", ".join(_split(args.scope))}
+    if args.dry_run:
+        print(runner_mod.describe_workflow(wf, ctx))
+        # also validate each stage body builds
+        for st in wf["stages"]:
+            modes_mod.build_task_body(st["mode"], _split(args.scope), runner_mod.render_goal(st["goal"], ctx),
+                                      timeout_seconds=st.get("timeout_seconds"))
+        print("\nall stages validate.")
+        return 0
+
+    res = runner_mod.run_release(
+        _client(args), wf,
+        scope_hosts=_split(args.scope),
+        ctx=ctx,
+        llm_profile_ids=_profiles(args.llm_profiles),
+        report_dir=args.report_dir,
+    )
+    summary = {
+        "workflow": res["workflow"],
+        "passed": res["passed"],
+        "stages": [{"stage": s["stage"], "task_id": s["task_id"],
+                    "gate_passed": s["gate"]["passed"], "blocking": s["gate"]["blocking"]}
+                   for s in res["stages"]],
+    }
+    print(json.dumps(summary, indent=2))
+    return 0 if res["passed"] else 2
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="artex-policy", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--base", default=None, help="ARTEX base URL (default $ARTEX_BASE or http://localhost:8787)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("modes", help="list the available operational modes").set_defaults(func=cmd_modes)
+
+    r = sub.add_parser("run", help="run one mode-configured task")
+    r.add_argument("--mode", required=True, help="research | assessment | laboratory")
+    r.add_argument("--scope", default="", help="comma-separated hosts, e.g. plts.ai,www.plts.ai")
+    r.add_argument("--goal", required=True, help="the task goal")
+    r.add_argument("--llm-profiles", default="", dest="llm_profiles", help="comma-separated LLM profile ids")
+    r.add_argument("--timeout", type=int, default=None, help="override the mode's default timeout (seconds)")
+    r.add_argument("--fail-on", default=None, dest="fail_on",
+                   help="gate: fail if any finding is at/above this severity (low|medium|high|critical)")
+    r.add_argument("--report-dir", default=None, dest="report_dir", help="write the ARTEX markdown report here")
+    r.add_argument("--dry-run", action="store_true", help="print the task body + constraints; create nothing")
+    r.set_defaults(func=cmd_run)
+
+    rel = sub.add_parser("release", help="run the staged release-security workflow")
+    rel.add_argument("--scope", default="", help="comma-separated hosts for every stage")
+    rel.add_argument("--workflow", default=DEFAULT_WORKFLOW, help="workflow json (default workflows/release.json)")
+    rel.add_argument("--llm-profiles", default="", dest="llm_profiles", help="comma-separated LLM profile ids")
+    rel.add_argument("--report-dir", default=None, dest="report_dir", help="write per-stage markdown reports here")
+    rel.add_argument("--dry-run", action="store_true", help="print the ordered stages and validate; create nothing")
+    rel.set_defaults(func=cmd_release)
+    return p
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except (modes_mod.ModeError, api_mod.ApiError, ValueError, FileNotFoundError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

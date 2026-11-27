@@ -1,0 +1,49 @@
+# SAMPLE — not wired to run. Copy into .github/workflows/ to enable.
+#
+# Runs the ARTEX release-security workflow (scripts/policy) as a CI gate against
+# a STAGING deployment. Kept out of .github/workflows/ on purpose so it never
+# fires automatically; adopt it deliberately once you have a reachable ARTEX
+# instance and a staging target.
+#
+# Prerequisites:
+#   - A reachable ARTEX instance (self-hosted runner, or a URL the runner can hit).
+#   - Secrets: ARTEX_BASE (URL) and ARTEX_PASSWORD (or ARTEX_TOKEN).
+#   - A staging host variable: STAGING_HOST (e.g. staging.example.com).
+#
+# The 'pr' stage gate is advisory (never blocks). The 'staging' stage fails the
+# job on any high+ finding, and 'deep-audit' on any critical — so a regression
+# blocks the merge/deploy. Start advisory-only (continue-on-error: true) and make
+# it required later, mirroring this repo's own ci.yml go-stable convention.
+
+name: security-gate
+on:
+  workflow_dispatch:
+  # pull_request:            # enable once the gate is trusted
+  #   branches: [ main ]
+
+jobs:
+  artex-release-gate:
+    runs-on: ubuntu-latest
+    # continue-on-error: true   # advisory while you build confidence
+    env:
+      ARTEX_BASE: ${{ secrets.ARTEX_BASE }}
+      ARTEX_PASSWORD: ${{ secrets.ARTEX_PASSWORD }}
+      STAGING_HOST: ${{ vars.STAGING_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate the workflow (no tasks created)
+        run: python3 scripts/policy/cli.py release --scope "$STAGING_HOST" --dry-run
+      - name: Run the release-security gate
+        run: |
+          python3 scripts/policy/cli.py release \
+            --scope "$STAGING_HOST" \
+            --report-dir "$GITHUB_WORKSPACE/artex-reports"
+      - name: Upload findings reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: artex-reports
+          path: artex-reports/

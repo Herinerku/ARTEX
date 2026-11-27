@@ -1,0 +1,77 @@
+# artex-policy — operational modes & release workflow
+
+A thin orchestration layer that composes ARTEX's existing per-task guardrails
+into the blueprint's three operational **modes** (research / assessment /
+laboratory) and a staged **release-security workflow**. Stdlib Python only,
+driven entirely through the REST API. Design rationale:
+[`docs/expansion/PHASE1_MODES_AND_WORKFLOW.md`](../../docs/expansion/PHASE1_MODES_AND_WORKFLOW.md).
+
+It never weakens posture: it sets `target_gate`, adds an exact-domain
+allow-whitelist, and attaches deny-constraints. `modes.build_task_body` fails
+closed if a body would disable a gate or leave a scoped mode unscoped.
+
+## Layout
+
+| File | Role |
+| --- | --- |
+| `api.py` | Bearer-auth REST client (`ArtexApi`), `mint_jwt`, `resolve_token` |
+| `modes.json` / `modes.py` | mode presets + `build_task_body` (composes the `POST /api/tasks` body) |
+| `gate.py` | turn a task's findings into a pass/fail decision |
+| `runner.py` | `run_mode` (one task) and `run_release` (staged workflow) |
+| `cli.py` | `modes` / `run` / `release` commands |
+| `workflows/release.json` | the §10 stages + per-stage gates + standards tags |
+| `test_modes.py`, `test_gate.py` | offline unit tests (no server) |
+
+## Auth (no secrets in argv)
+
+`resolve_token` tries, in order:
+
+1. `ARTEX_TOKEN` — a pre-minted JWT.
+2. `ARTEX_JWT_KEY` — path to the server's `jwt.key` (mints a 7-day token).
+3. `ARTEX_JWT_KEY_DIR` — directory holding `jwt.key`.
+4. `ARTEX_PASSWORD` — logs in as the `ARTEX` admin via `POST /api/auth/login`.
+
+Base URL: `ARTEX_BASE` (default `http://localhost:8787`) or `--base`.
+
+> Under the Docker deployment the signing key lives in the `keys` volume at
+> `/app/keys/jwt.key`. Mint a token on the host with
+> `ARTEX_JWT_KEY=$(docker compose cp artex:/app/keys/jwt.key - > jwt.key; echo jwt.key)`
+> or simply set `ARTEX_PASSWORD` to your console password.
+
+## Usage
+
+```bash
+# list modes
+python3 scripts/policy/cli.py modes
+
+# one assessment run (reproduces ONYX); gate fails the command on any high+ finding
+ARTEX_PASSWORD=... python3 scripts/policy/cli.py run \
+    --mode assessment --scope plts.ai,www.plts.ai \
+    --goal "recon baseline of the app" --fail-on high --report-dir ./reports
+
+# preview the task body without creating anything
+python3 scripts/policy/cli.py run --mode assessment --scope plts.ai --goal g --dry-run
+
+# the staged release pipeline
+python3 scripts/policy/cli.py release --scope staging.plts.ai --dry-run   # show + validate
+ARTEX_PASSWORD=... python3 scripts/policy/cli.py release --scope staging.plts.ai --report-dir ./reports
+```
+
+**Exit codes:** `0` pass (or advisory), `1` error, `2` a blocking gate failed —
+so `run --fail-on` and `release` drop into CI as a gate.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s scripts/policy -p 'test_*.py' -v
+```
+
+## Notes / limits
+
+- `target_gate` is **off** for assessment (the allow-whitelist scopes it and it
+  runs autonomously, as ONYX did) and **on** for research/laboratory.
+- Noise profile, budgets and tool-approval rules are process-global in ARTEX
+  today, so modes recommend them but cannot pin them per-task — see the design
+  doc's follow-ons.
+- Scope hosts must be bare hostnames (`plts.ai`); schemes, paths, ports,
+  wildcards, single labels and bare IPs are rejected.

@@ -1,0 +1,30 @@
+{
+  "_comment": "Release-security workflow (blueprint section 10) as ordered, mode-configured stages with per-stage gates. {scope} and {targets} are substituted from --scope at run time. 'standards' tags are documentation only: the embedded knowledge pack carries ATT&CK/WSTG/CWE, not ASVS/API-Top10/MASVS, so these map acceptance criteria for the report/reviewer, not a runtime lookup (extending the pack is a separate follow-on).",
+  "name": "release",
+  "stages": [
+    {
+      "stage": "pr",
+      "mode": "assessment",
+      "timeout_seconds": 1200,
+      "goal": "Pre-merge safety pass over {scope}: surface exposed configuration, leaked secrets, dependency/version exposure, missing security headers and authorization gaps reachable without authentication. Discovery and safe verification only.",
+      "gate": { "advisory": true },
+      "standards": { "asvs_refs": ["V14-Config", "V1-Architecture"], "api_top10_refs": ["API8-Security-Misconfiguration"] }
+    },
+    {
+      "stage": "staging",
+      "mode": "assessment",
+      "timeout_seconds": 2400,
+      "goal": "Authenticated assessment of {scope} using the provided test accounts and synthetic data: cross-tenant/object access (BOLA/IDOR), function-level authorization (BFLA), authentication and session weaknesses, and business-logic abuse. Nondisruptive; prove access-control issues with a second account, never by exfiltrating real data.",
+      "gate": { "fail_on_severity": "high" },
+      "standards": { "asvs_refs": ["V4-Access-Control", "V2-Authentication", "V3-Session"], "api_top10_refs": ["API1-BOLA", "API5-BFLA", "API2-Broken-Authentication"] }
+    },
+    {
+      "stage": "deep-audit",
+      "mode": "assessment",
+      "timeout_seconds": 3600,
+      "goal": "Periodic deep audit of {scope}: broaden endpoint and parameter coverage, input-handling and injection surface (safe verification only), rate-limit and resource-exhaustion exposure, and sensitive-data exposure. Record coverage and reproducible evidence.",
+      "gate": { "fail_on_severity": "critical" },
+      "standards": { "asvs_refs": ["V5-Validation", "V8-Data-Protection", "V13-API"], "api_top10_refs": ["API3-Broken-Object-Property", "API4-Resource-Consumption"] }
+    }
+  ]
+}

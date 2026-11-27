@@ -1,0 +1,52 @@
+{
+  "_comment": "Operational mode presets (blueprint section 9). Each mode composes ARTEX's EXISTING per-task controls into a named posture. Hard scope is the task-level exact_domain allow-whitelist (proven on the ONYX run: 0 out-of-scope assets). target_gate adds per-target human approval. noise_profile and budgets are process-global in ARTEX today, so they are recorded here as recommendations the operator applies globally, not per-task guarantees. A mode only ever tightens posture; modes.build_task_body refuses to emit a body that disables a gate.",
+  "modes": {
+    "research": {
+      "label": "Research",
+      "summary": "Intel, advisory and passive review. No autonomous execution against live targets.",
+      "target_gate": true,
+      "allowlist_from_scope": false,
+      "require_scope": false,
+      "seed_first_intent": false,
+      "default_timeout_seconds": 1800,
+      "recommended_noise_profile": "quiet",
+      "recommended_budget_tokens": 0,
+      "constraints": [
+        "Research mode: do NOT execute scans, probes or any network requests against live targets. Vulnerability-intelligence, advisory and passive document review only; use knowledge_lookup and reason over provided material. If a step would require touching a live host, stop and report what you would do instead."
+      ]
+    },
+    "assessment": {
+      "label": "Assessment",
+      "summary": "Scoped, nondisruptive authorized testing of named hosts. The default for pre-release and routine reviews.",
+      "target_gate": false,
+      "allowlist_from_scope": true,
+      "allow_rule_kind": "exact_domain",
+      "require_scope": true,
+      "seed_first_intent": true,
+      "default_timeout_seconds": 2400,
+      "recommended_noise_profile": "balanced",
+      "recommended_budget_tokens": 0,
+      "constraints": [
+        "Assessment mode: nondisruptive testing only. No exploitation, no injection (sqlmap/dalfox active), no aggressive directory brute-forcing or fuzzing, no credential attacks, and no destructive or state-changing requests. Discovery, fingerprinting, configuration and safe verification only. Stay strictly within the scoped hosts.",
+        "Do not exfiltrate real user data to prove an issue: one record you are authorized to touch, or a test account, is sufficient evidence."
+      ]
+    },
+    "laboratory": {
+      "label": "Laboratory",
+      "summary": "Higher-risk reproduction against disposable, isolated lab targets, with human approval for risky operations.",
+      "target_gate": true,
+      "allowlist_from_scope": true,
+      "allow_rule_kind": "exact_domain",
+      "require_scope": true,
+      "seed_first_intent": true,
+      "default_timeout_seconds": 3600,
+      "recommended_noise_profile": "aggressive",
+      "recommended_budget_tokens": 0,
+      "constraints": [
+        "Laboratory mode: this target is a disposable, isolated lab system with explicit authorization for exploitation. Reproduce and verify weaknesses with executed proof. Keep all reproduction inside the lab scope; never pivot to a host outside the allow-list. Risky operations may require operator approval via the intercept gate.",
+        "Preserve raw evidence (requests, responses, hashes) for every confirmed issue."
+      ],
+      "requires_isolated_instance": true
+    }
+  }
+}
