@@ -54,14 +54,16 @@ ARTEX_PASSWORD=... python3 scripts/policy/cli.py run \
 python3 scripts/policy/cli.py run --mode assessment --scope plts.ai \
     --goal "Reconnaissance baseline of plts.ai: enumerate surface, technologies and headers; success is a documented inventory." --dry-run
 
-# the staged release pipeline
+# the staged release pipeline (black-box against the scoped hosts)
 python3 scripts/policy/cli.py release --scope staging.plts.ai --dry-run   # show + validate
 ARTEX_PASSWORD=... python3 scripts/policy/cli.py release --scope staging.plts.ai --report-dir ./reports
-
-# with a source repo: the pr stage also runs the whitebox scanners on it
-ARTEX_PASSWORD=... python3 scripts/policy/cli.py release \
-    --scope staging.plts.ai --source github.com/acme/app --report-dir ./reports
 ```
+
+> **Whitebox stays out of the task goal.** The release stages are black-box against
+> the scoped hosts. The seeder treats any URL in a goal as a target, so a source
+> repo is never named in a stage — run the whitebox scanners (semgrep/gitleaks/trivy)
+> CI-side against the checkout, or on source already placed locally in the work root.
+> See `docs/expansion/PHASE1_SCANNERS.md`.
 
 **Exit codes:** `0` pass (or advisory), `1` error, `2` a blocking gate failed —
 so `run --fail-on` and `release` drop into CI as a gate.

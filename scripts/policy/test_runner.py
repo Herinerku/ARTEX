@@ -18,15 +18,15 @@ _WF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workflows", "rel
 
 
 class RenderGoal(unittest.TestCase):
-    def test_substitutes_scope_and_source(self):
-        g = runner.render_goal("scan {scope}; source {source}", {"scope": "plts.ai", "source": "repo"})
-        self.assertEqual(g, "scan plts.ai; source repo")
+    def test_substitutes_scope(self):
+        g = runner.render_goal("safety pass over {scope}", {"scope": "plts.ai, www.plts.ai"})
+        self.assertEqual(g, "safety pass over plts.ai, www.plts.ai")
 
 
 class ReleaseWorkflow(unittest.TestCase):
     def setUp(self):
         self.wf = runner.load_workflow(_WF)
-        self.ctx = {"scope": "plts.ai, www.plts.ai", "source": "github.com/acme/app"}
+        self.ctx = {"scope": "plts.ai, www.plts.ai"}
 
     def test_every_stage_goal_renders_and_passes_the_goal_gate(self):
         for st in self.wf["stages"]:
@@ -35,19 +35,13 @@ class ReleaseWorkflow(unittest.TestCase):
             # must satisfy the server goal gate (>=80 chars, names a target)
             modes.check_goal(goal)
 
-    def test_pr_stage_drives_the_whitebox_scanners(self):
-        pr = next(s for s in self.wf["stages"] if s["stage"] == "pr")
-        g = runner.render_goal(pr["goal"], self.ctx).lower()
-        for needle in ("semgrep-scan", "gitleaks-scan", "trivy-scan", "ingest_scan_output",
-                       "semgrep-json", "gitleaks-json", "trivy-json"):
-            self.assertIn(needle, g, f"pr goal missing {needle!r}")
-
-    def test_source_defaults_when_absent(self):
-        # a run without --source must not leave {source} dangling
-        pr = next(s for s in self.wf["stages"] if s["stage"] == "pr")
-        g = runner.render_goal(pr["goal"], {"scope": "plts.ai", "source": "none given"})
-        self.assertNotIn("{source}", g)
-        modes.check_goal(g)
+    def test_goals_name_no_external_url(self):
+        # The seeder treats any URL in a goal as a target; goals must stay scoped to
+        # the hosts, never naming a source repo or any external host (see the
+        # github.com scope-seed incident). No http(s):// in any stage goal.
+        for st in self.wf["stages"]:
+            self.assertNotIn("http://", st["goal"], f"stage {st['stage']} names a URL")
+            self.assertNotIn("https://", st["goal"], f"stage {st['stage']} names a URL")
 
 
 if __name__ == "__main__":

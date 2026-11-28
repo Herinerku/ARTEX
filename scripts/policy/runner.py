@@ -129,7 +129,6 @@ def run_release(
     """
     ctx = dict(ctx or {})
     ctx.setdefault("scope", ", ".join(scope_hosts or []))
-    ctx.setdefault("source", "none given")
     stages_out = []
     overall_passed = True
 

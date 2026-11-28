@@ -61,11 +61,17 @@ Two tiers, both shipped:
 - **Air-gap.** Gitleaks and Trivy's misconfig/secret/SBOM modes are fully offline.
   Trivy's CVE/SCA DB comes from ghcr.io on first use; under an egress allowlist,
   pre-seed the DB and scan with `--skip-db-update --offline-scan`.
-- **Release workflow (wired).** The §10 `pr` stage (`scripts/policy/workflows/release.json`)
-  now directs these three as its whitebox arm — Semgrep/Gitleaks/Trivy on the source,
-  ingested via `ingest_scan_output` — with `cli.py release --source <repo>` naming the
-  source; the staging/deep-audit stages remain the black-box arm (nuclei/sqlmap/dalfox
-  + Trivy image). The PR gate stays advisory.
+- **Release workflow — whitebox runs CI-side, not in the task.** The §10 stages are
+  black-box against the scoped hosts. An early attempt to drive the whitebox scanners
+  from inside the `pr` stage by naming a source repo in the goal was reverted: ARTEX's
+  seeder treats any URL in a goal as a **target**, so `--source https://github.com/...`
+  seeded github.com as an out-of-scope asset and misdirected the run (a live PR-stage
+  test caught it; the hard allow-whitelist still prevented any egress to github.com,
+  which was never contacted). The correct model: run Semgrep/Gitleaks/Trivy **CI-side**
+  against the repo checkout (where the source already lives) and feed the policy gate,
+  or on source already placed locally in the task work root — the task never fetches a
+  source repo. Providing source to an ARTEX task without naming an external URL (a
+  local mount) is the open follow-on.
 - **Local dev gotcha.** Skills are baked into the image (`COPY skills/ /app/skills/`)
   but the colima override mounts a named volume over `/app/skills`, which only
   initializes from the image when the volume is **empty**. After adding or changing
