@@ -86,9 +86,9 @@ Plus Node 22 (Playwright), Python 3.12 + preinstalled packages (`requests, beaut
 
 The blueprint (v3 §3) lists ~60 tools across 12+ domains. ARTEX today covers **network discovery, web recon, web vuln, credential auditing, protocol/automation, and browser** well.
 
-**Added since baseline (whitebox / pre-release track, Phase 1):** **Trivy** (dependency/SCA, container-image, IaC misconfiguration, SBOM) and **Gitleaks** (committed secrets) are baked into the image (pinned + SHA-256) with `trivy-scan` and `gitleaks-scan` skills. See `docs/expansion/PHASE1_SCANNERS.md`.
+**Added since baseline (whitebox / pre-release track, Phase 1):** **Trivy** (dependency/SCA, container-image, IaC misconfiguration, SBOM), **Gitleaks** (committed secrets) and **Semgrep** (SAST across ~30 languages, 2194 baked offline rules) are in the image (pinned) with `trivy-scan`, `gitleaks-scan` and `semgrep-scan` skills. See `docs/expansion/PHASE1_SCANNERS.md`.
 
-**Not yet present** (candidates for later phases): OWASP ZAP, Semgrep/CodeQL/Bandit, Grype/Syft/OSV-Scanner, TruffleHog, Prowler/ScoutSuite/Checkov, BloodHound, MobSF, testssl.sh/SSLyze, garak/PyRIT/promptfoo, and the entire wireless / memory-forensics / kernel / malware / hardware set (those belong on separate workers, not the main image).
+**Not yet present** (candidates for later phases): OWASP ZAP, CodeQL/Bandit, Grype/Syft/OSV-Scanner, TruffleHog, Prowler/ScoutSuite/Checkov, BloodHound, MobSF, testssl.sh/SSLyze, garak/PyRIT/promptfoo, and the entire wireless / memory-forensics / kernel / malware / hardware set (those belong on separate workers, not the main image).
 
 ---
 

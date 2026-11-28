@@ -12,11 +12,17 @@ starting with two tools.
 | --- | --- | --- | --- |
 | **Trivy** `v0.76.2` | dependency/SCA (npm, pip, Go, Maven, Gradle, Cargo, Composer…), container-image CVEs, IaC misconfiguration (Terraform/CFN/K8s/Dockerfile), **SBOM** (SPDX/CycloneDX) | misconfig/secret/SBOM: yes; CVE/SCA needs a one-time DB fetch or a pre-seeded cache | `trivy-scan` |
 | **Gitleaks** `v8.30.1` | committed secrets (keys, tokens, private keys) in a tree or full git history | fully offline (embedded rules) | `gitleaks-scan` |
+| **Semgrep** `v1.187.0` | SAST — code-logic weaknesses (injection, SSRF, path traversal, insecure deserialization, weak crypto, command exec, hardcoded secrets) across ~30 languages | fully offline against the baked rule set (2194 rules) | `semgrep-scan` |
 
-Both are single static Go binaries, installed in the Dockerfile `tools` stage via
-the same version-pinned, SHA-256-verified `fetch` path as nuclei/httpx/ffuf/etc.,
-for `amd64` and `arm64`. They land in `/usr/local/bin` and need no runtime network
-to the target.
+Trivy and Gitleaks are single static Go binaries, installed in the Dockerfile
+`tools` stage via the same version-pinned, SHA-256-verified `fetch` path as
+nuclei/httpx/ffuf/etc., for `amd64` and `arm64`. Semgrep installs into its own
+Python venv in the runtime stage (the bbot pattern), with the community
+`semgrep/semgrep-rules` set baked at `$SEMGREP_RULES` (`/opt/semgrep-rules`) —
+pinned by commit and fetched by that exact SHA, since the repo ships no tags, and
+mirrored on the nuclei-templates bake so scans run with `--config "$SEMGREP_RULES"`
+and never reach the registry (`SEMGREP_SEND_METRICS=off`, version check disabled).
+All land on `/usr/local/bin` and need no runtime network to the target.
 
 ## Why these first
 
@@ -36,9 +42,9 @@ Two tiers, by design:
    values are redacted, never copied into a finding). No engine change.
 2. **Structured ingest (follow-on, Go).** `agent/scan_ingest.go` has a per-format
    parser registry (`nmap-xml`, `nuclei-jsonl`, `httpx-jsonl`, `ffuf-json`) that
-   writes results into the dual graph deterministically. Adding `trivy-json` and
-   `gitleaks-json` readers there would make scanner output first-class (not
-   LLM-mediated). That is a Go PR, best done where the toolchain builds.
+   writes results into the dual graph deterministically. Adding `trivy-json`,
+   `gitleaks-json` and `semgrep-sarif` readers there would make scanner output
+   first-class (not LLM-mediated). That is a Go PR, best done where the toolchain builds.
 
 ## Operational notes
 
@@ -60,8 +66,6 @@ Two tiers, by design:
 
 ## Roadmap for this track
 
-- **Semgrep** (SAST) — next; installs as an isolated venv (like bbot), with a baked
-  rules set (mirroring the nuclei-templates bake) for offline use.
 - **OWASP ZAP** (active DAST) — heavier (Java); likely a separate scanner worker
   rather than the main image.
 - **Structured `scan_ingest` readers** for Trivy/Gitleaks JSON (tier 2 above).

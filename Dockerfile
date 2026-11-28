@@ -176,6 +176,28 @@ RUN set -eux; \
     echo "baked nuclei templates: $count"; \
     test "$count" -gt 10000
 
+# ------------------------------------------------------- semgrep rules ---
+# Semgrep ships no rules in the package: `--config auto`/`p/...` fetch them from
+# the registry at scan time, which fails behind an egress allowlist and for the
+# executor's HOME, exactly like nuclei-templates. Bake the community rule set
+# (semgrep/semgrep-rules, LGPL-2.1 — standalone data, not linked code) at a fixed
+# path and point scans at it with --config. The repo has no release tags (rolling
+# develop), so the set is pinned by commit and fetched by that exact SHA, then the
+# checkout is asserted — a moved develop cannot silently change the baked rules.
+ARG SEMGREP_RULES_COMMIT=a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2
+RUN set -eux; \
+    mkdir -p /opt/semgrep-rules; cd /opt/semgrep-rules; \
+    git init -q; \
+    git remote add origin https://github.com/semgrep/semgrep-rules; \
+    git fetch -q --depth 1 origin "$SEMGREP_RULES_COMMIT"; \
+    git checkout -q FETCH_HEAD; \
+    got="$(git rev-parse HEAD)"; \
+    if [ "$got" != "$SEMGREP_RULES_COMMIT" ]; then echo "semgrep-rules commit mismatch: want $SEMGREP_RULES_COMMIT got $got" >&2; exit 1; fi; \
+    rm -rf /opt/semgrep-rules/.git; \
+    count="$(find /opt/semgrep-rules -name '*.yaml' -o -name '*.yml' | wc -l)"; \
+    echo "baked semgrep rules: $count"; \
+    test "$count" -gt 1000
+
 # ---------------------------------------------------------------- runtime ---
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 ARG TARGETARCH
@@ -224,6 +246,7 @@ RUN set -eux; \
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=tools /opt/sqlmap /opt/sqlmap
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
+COPY --from=tools /opt/semgrep-rules /opt/semgrep-rules
 # Read by nuclei in preference to $HOME/nuclei-templates, so root and the executor
 # resolve the same set. The directory stays root-owned and world-readable; scans
 # never need to write to it. The second variable keeps the set frozen: without it a
@@ -232,6 +255,12 @@ COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 # the writable layer for a result the bake already provides).
 ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
     DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
+# Semgrep: the baked community rule set, and two switches that keep scans offline
+# and silent — no telemetry, no registry version check. The skill scans with
+# `--config "$SEMGREP_RULES"` so nothing is fetched at runtime.
+ENV SEMGREP_RULES=/opt/semgrep-rules \
+    SEMGREP_SEND_METRICS=off \
+    SEMGREP_ENABLE_VERSION_CHECK=0
 # -duc is what keeps this a check rather than an update: `nuclei -tl` runs the
 # automatic nuclei/templates update check first, so it could replace the pinned set
 # with the latest release inside the layer we are about to inspect.
@@ -269,6 +298,21 @@ RUN set -eux; \
     bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs >/dev/null 2>&1 || true; \
     bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
     ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
+
+# Semgrep (SAST): pinned version in its own venv to isolate from the image python,
+# same pattern as bbot. Rules are baked (see the tools stage) and used via
+# --config "$SEMGREP_RULES", so scans need no registry access. The build runs a
+# tiny scan against the baked rules with --metrics=off to prove the install and the
+# offline rule set both work before the image ships.
+ARG SEMGREP_VERSION=1.187.0
+RUN set -eux; \
+    python -m venv /opt/semgrep; \
+    /opt/semgrep/bin/pip install --no-cache-dir "semgrep==${SEMGREP_VERSION}"; \
+    ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
+    semgrep --version >/dev/null; \
+    printf 'def f(x):\n    import os\n    os.system("echo " + x)\n' > /tmp/smoke.py; \
+    semgrep scan --metrics=off --config "$SEMGREP_RULES/python" --severity ERROR -q /tmp/smoke.py >/dev/null; \
+    rm -f /tmp/smoke.py
 
 
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
