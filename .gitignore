@@ -69,3 +69,6 @@ benchmark-results/
 
 # Local dev container override (e.g. colima named-volume workaround) — machine-specific
 docker-compose.override.yml
+
+# artex-policy run/release output (--report-dir)
+reports/

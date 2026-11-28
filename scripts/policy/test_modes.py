@@ -9,6 +9,13 @@ import unittest
 
 import modes
 
+# A goal that satisfies the server's goal gate (>=80 chars, names a target),
+# so these tests exercise mode/rule behavior rather than tripping the gate.
+GOAL = (
+    "Produce a reconnaissance baseline of plts.ai: enumerate the public "
+    "surface, technologies and headers, and record a documented inventory."
+)
+
 
 class NormalizeHost(unittest.TestCase):
     def test_strips_scheme_path_port(self):
@@ -23,7 +30,7 @@ class NormalizeHost(unittest.TestCase):
 class AssessmentBody(unittest.TestCase):
     def setUp(self):
         self.body, self.constraints = modes.build_task_body(
-            "assessment", ["plts.ai", "www.plts.ai"], "recon baseline"
+            "assessment", ["plts.ai", "www.plts.ai"], GOAL
         )
 
     def test_target_gate_off_for_assessment(self):
@@ -44,7 +51,7 @@ class AssessmentBody(unittest.TestCase):
         self.assertTrue(any("nondisruptive" in c.lower() for c in self.constraints))
 
     def test_dedup_hosts(self):
-        body, _ = modes.build_task_body("assessment", ["plts.ai", "plts.ai", "PLTS.ai"], "g")
+        body, _ = modes.build_task_body("assessment", ["plts.ai", "plts.ai", "PLTS.ai"], GOAL)
         allows = [r for r in body["intercept_rules"] if r["action"] == "allow"]
         self.assertEqual(len(allows), 1)
 
@@ -63,15 +70,43 @@ class Guards(unittest.TestCase):
             modes.build_task_body("destroy", ["plts.ai"], "g")
 
     def test_research_target_gate_on_no_allowlist(self):
-        body, cons = modes.build_task_body("research", [], "review the advisory")
+        # Research is target-less analysis, so its goal opts out via [targetless].
+        body, cons = modes.build_task_body(
+            "research", [], "Review the published advisory and assess exploitability. [targetless]"
+        )
         self.assertTrue(body["target_gate"])
         self.assertEqual(body["intercept_rules"], [])
         self.assertTrue(any("do not" in c.lower() or "not execute" in c.lower() for c in cons))
 
     def test_laboratory_gate_on_and_scoped(self):
-        body, _ = modes.build_task_body("laboratory", ["lab.internal.test"], "reproduce")
+        body, _ = modes.build_task_body(
+            "laboratory",
+            ["lab.internal.test"],
+            "Reproduce the authorization bypass against lab.internal.test and capture a minimal proof of concept.",
+        )
         self.assertTrue(body["target_gate"])
         self.assertTrue(any(r["action"] == "allow" for r in body["intercept_rules"]))
+
+
+class GoalGate(unittest.TestCase):
+    def test_too_short_rejected(self):
+        with self.assertRaises(modes.ModeError):
+            modes.check_goal("recon baseline")
+
+    def test_targetless_marker_bypasses_length(self):
+        modes.check_goal("short [targetless]")  # no raise
+
+    def test_no_target_rejected(self):
+        long_no_target = "x" * 90  # >= 80 chars but names no URL/host/IP/path
+        with self.assertRaises(modes.ModeError):
+            modes.check_goal(long_no_target)
+
+    def test_valid_goal_passes(self):
+        modes.check_goal(GOAL)  # no raise
+
+    def test_build_task_body_rejects_short_goal(self):
+        with self.assertRaises(modes.ModeError):
+            modes.build_task_body("assessment", ["plts.ai"], "recon baseline")
 
 
 if __name__ == "__main__":

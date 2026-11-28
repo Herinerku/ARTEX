@@ -24,9 +24,55 @@ _HOST_RE = re.compile(
     r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
 )
 
+# Client-side mirror of the server's goal ambiguity gate (server/goal_gate.go):
+# the server rejects a too-short or target-less goal with HTTP 400. Checking it
+# here turns that opaque 400 into a readable local error before a task is
+# created, so `run`/`release` fail fast in CI with an actionable message. Kept
+# deliberately identical in thresholds and wording to the server so the two
+# never disagree; the server remains the source of truth.
+_GOAL_MIN_LEN = 80
+_GOAL_TARGETLESS_RE = re.compile(r"\[targetless\]")
+_GOAL_URL_RE = re.compile(r"(?i)\bhttps?://\S+")
+_GOAL_DOMAIN_RE = re.compile(r"(?i)\b[a-z0-9][a-z0-9-]{1,61}\.[a-z]{2,}(:[0-9]+)?(/\S*)?\b")
+_GOAL_IPV4_RE = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?\b")
+_GOAL_LOCALHOST_RE = re.compile(r"(?i)\blocalhost:[0-9]+\b")
+_GOAL_PATH_RE = re.compile(r"(?i)(^|\s)/[a-z0-9_-]+(/[a-z0-9_.-]+)+")
+
 
 class ModeError(ValueError):
     pass
+
+
+def check_goal(goal: str) -> None:
+    """Raise ModeError when a goal would be rejected by the server's goal gate.
+
+    Mirrors server/goal_gate.go: explicit opt-out (literal ``[targetless]``),
+    then an 80-char floor, then target presence (URL / domain / IPv4 /
+    ``localhost:port`` / absolute path). The server still enforces this; this is
+    a fail-fast convenience so the failure is readable locally.
+    """
+    g = (goal or "").strip()
+    if _GOAL_TARGETLESS_RE.search(g):
+        return
+    if len(g) < _GOAL_MIN_LEN:
+        raise ModeError(
+            f"goal is too short to carry a testable objective (min {_GOAL_MIN_LEN} chars, "
+            f"got {len(g)}): name the target and what counts as success; add the literal "
+            "marker [targetless] only for genuinely target-less analysis tasks"
+        )
+    if (
+        _GOAL_URL_RE.search(g)
+        or _GOAL_DOMAIN_RE.search(g)
+        or _GOAL_IPV4_RE.search(g)
+        or _GOAL_LOCALHOST_RE.search(g)
+        or _GOAL_PATH_RE.search(g)
+    ):
+        return
+    raise ModeError(
+        "goal names no target: include the URL/host/IP/path under test (or the literal "
+        "marker [targetless] for target-less analysis tasks) so workers cannot be "
+        "dispatched against an unrelated asset"
+    )
 
 
 def load_modes(path: str = _MODES_PATH) -> dict:
@@ -93,6 +139,7 @@ def build_task_body(
 
     if not goal or not goal.strip():
         raise ModeError("a goal is required")
+    check_goal(goal)
 
     rules = []
     if m.get("allowlist_from_scope"):

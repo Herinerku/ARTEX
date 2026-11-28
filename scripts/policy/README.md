@@ -47,10 +47,12 @@ python3 scripts/policy/cli.py modes
 # one assessment run (reproduces ONYX); gate fails the command on any high+ finding
 ARTEX_PASSWORD=... python3 scripts/policy/cli.py run \
     --mode assessment --scope plts.ai,www.plts.ai \
-    --goal "recon baseline of the app" --fail-on high --report-dir ./reports
+    --goal "Produce a reconnaissance baseline of plts.ai and www.plts.ai: enumerate the public surface, technologies, headers and TLS. Success is a documented inventory touching no out-of-scope host." \
+    --fail-on high --report-dir ./reports
 
 # preview the task body without creating anything
-python3 scripts/policy/cli.py run --mode assessment --scope plts.ai --goal g --dry-run
+python3 scripts/policy/cli.py run --mode assessment --scope plts.ai \
+    --goal "Reconnaissance baseline of plts.ai: enumerate surface, technologies and headers; success is a documented inventory." --dry-run
 
 # the staged release pipeline
 python3 scripts/policy/cli.py release --scope staging.plts.ai --dry-run   # show + validate
@@ -75,3 +77,8 @@ python3 -m unittest discover -s scripts/policy -p 'test_*.py' -v
   doc's follow-ons.
 - Scope hosts must be bare hostnames (`plts.ai`); schemes, paths, ports,
   wildcards, single labels and bare IPs are rejected.
+- The goal must satisfy ARTEX's goal gate: **≥80 characters** and it must name a
+  target (URL / host / IP / path), or carry the literal marker `[targetless]`
+  for genuine target-less analysis. The CLI mirrors this check (`modes.check_goal`)
+  and fails fast locally, so a too-short goal is a readable error rather than an
+  opaque HTTP 400 from the server.
