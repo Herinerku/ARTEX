@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -503,4 +504,329 @@ func (s *scanIngest) addFfuf(raw json.RawMessage) {
 	s.note("urls", fmt.Sprintf("%s %d", u, r.Status))
 	s.fact(fmt.Sprintf("ffuf: %s returned status %d, %d bytes, %d words, %d lines", u, r.Status, r.Length, r.Words, r.Lines),
 		map[string]any{"input": r.Input, "redirectlocation": stripUserinfo(r.Redirect)})
+}
+
+// ---- whitebox scanners: trivy -f json, gitleaks json, semgrep --json ----
+//
+// These read source/artifact scanners, not network scanners, so they yield no
+// host/url/ip asset — only tool_output facts, each "unverified" until the
+// planner promotes it to a finding (the nuclei discipline). The same untrusted-
+// data rules apply: only a validated id and the severity enum reach a summary or
+// a notable item; every target-shaped field (package, title, message, path,
+// description) stays inside the one Go-quoted fact detail. Secret *values* are
+// never read at all — not even into a detail — for trivy Secrets and gitleaks.
+
+// scanIDRe admits a scanner identifier (CVE/GHSA/AVD/rule/check id): it is used
+// in summaries and notable items, so it is restricted to safe characters and a
+// bounded length; anything else is dropped and the record skipped.
+var scanIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,200}$`)
+
+func scanID(id string) string {
+	if scanIDRe.MatchString(id) {
+		return id
+	}
+	return ""
+}
+
+// scanSeverity normalizes a trivy-style severity to the shared enum.
+func scanSeverity(sev string) string {
+	switch strings.ToLower(strings.TrimSpace(sev)) {
+	case "critical":
+		return "critical"
+	case "high":
+		return "high"
+	case "medium":
+		return "medium"
+	case "low":
+		return "low"
+	case "info":
+		return "info"
+	default:
+		return "unknown"
+	}
+}
+
+// ---- trivy -f json ----
+
+type trivyVuln struct {
+	VulnerabilityID  string `json:"VulnerabilityID"`
+	PkgName          string `json:"PkgName"`
+	InstalledVersion string `json:"InstalledVersion"`
+	FixedVersion     string `json:"FixedVersion"`
+	Severity         string `json:"Severity"`
+	Title            string `json:"Title"`
+}
+
+type trivyMisconf struct {
+	ID         string `json:"ID"`
+	Severity   string `json:"Severity"`
+	Title      string `json:"Title"`
+	Message    string `json:"Message"`
+	Resolution string `json:"Resolution"`
+}
+
+type trivySecret struct {
+	RuleID    string `json:"RuleID"`
+	Category  string `json:"Category"`
+	Severity  string `json:"Severity"`
+	Title     string `json:"Title"`
+	StartLine int    `json:"StartLine"`
+	// Match and Code (the secret text) are deliberately not declared, so the
+	// decoder never surfaces the secret value to a fact.
+}
+
+type trivyResult struct {
+	Target            string         `json:"Target"`
+	Class             string         `json:"Class"`
+	Type              string         `json:"Type"`
+	Vulnerabilities   []trivyVuln    `json:"Vulnerabilities"`
+	Misconfigurations []trivyMisconf `json:"Misconfigurations"`
+	Secrets           []trivySecret  `json:"Secrets"`
+}
+
+// readTrivyJSON walks the top-level object's Results[] (trivy fs/image/config
+// -f json) and records one tool_output fact per vulnerability, misconfiguration
+// and secret. A file cut short keeps the records read before the cut.
+func readTrivyJSON(r io.Reader, s *scanIngest) error {
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return errors.New("not a JSON object")
+	}
+	err := func() error {
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if key != "Results" {
+				var skip json.RawMessage
+				if err := dec.Decode(&skip); err != nil {
+					return err
+				}
+				continue
+			}
+			if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+				return errors.New("Results is not an array")
+			}
+			for dec.More() {
+				var res trivyResult
+				if err := dec.Decode(&res); err != nil {
+					return err
+				}
+				s.addTrivyResult(res)
+			}
+			if _, err := dec.Token(); err != nil { // ']'
+				return err
+			}
+		}
+		_, err := dec.Token() // '}'
+		return err
+	}()
+	if err != nil {
+		s.Truncated = true
+	}
+	return nil
+}
+
+func (s *scanIngest) addTrivyResult(res trivyResult) {
+	for _, v := range res.Vulnerabilities {
+		if s.full() {
+			return
+		}
+		id := scanID(v.VulnerabilityID)
+		if id == "" {
+			s.Skipped++
+			continue
+		}
+		s.Events++
+		sev := scanSeverity(v.Severity)
+		s.note("results", id+" ("+sev+")")
+		s.fact(fmt.Sprintf("trivy: dependency vulnerability %s (severity %s); unverified scanner result", id, sev),
+			map[string]any{"pkg": v.PkgName, "installed_version": v.InstalledVersion,
+				"fixed_version": v.FixedVersion, "title": v.Title,
+				"target": res.Target, "class": res.Class, "type": res.Type})
+	}
+	for _, m := range res.Misconfigurations {
+		if s.full() {
+			return
+		}
+		id := scanID(m.ID)
+		if id == "" {
+			s.Skipped++
+			continue
+		}
+		s.Events++
+		sev := scanSeverity(m.Severity)
+		s.note("results", id+" ("+sev+")")
+		s.fact(fmt.Sprintf("trivy: misconfiguration %s (severity %s); unverified scanner result", id, sev),
+			map[string]any{"title": m.Title, "message": m.Message,
+				"resolution": m.Resolution, "target": res.Target})
+	}
+	for _, sec := range res.Secrets {
+		if s.full() {
+			return
+		}
+		id := scanID(sec.RuleID)
+		if id == "" {
+			s.Skipped++
+			continue
+		}
+		s.Events++
+		sev := scanSeverity(sec.Severity)
+		s.note("results", id+" ("+sev+")")
+		s.fact(fmt.Sprintf("trivy: secret rule %s matched (severity %s); unverified, value redacted", id, sev),
+			map[string]any{"category": sec.Category, "title": sec.Title,
+				"start_line": sec.StartLine, "target": res.Target})
+	}
+}
+
+// ---- gitleaks --report-format json ----
+
+type gitleaksResult struct {
+	RuleID      string `json:"RuleID"`
+	Description string `json:"Description"`
+	File        string `json:"File"`
+	StartLine   int    `json:"StartLine"`
+	Commit      string `json:"Commit"`
+	Author      string `json:"Author"`
+	Date        string `json:"Date"`
+	// Secret and Match (the secret text) are deliberately not declared.
+}
+
+// readGitleaksJSON decodes the top-level array (gitleaks --report-format json)
+// one leak at a time. A null/empty report (no leaks) is accepted as zero.
+func readGitleaksJSON(r io.Reader, s *scanIngest) error {
+	dec := json.NewDecoder(r)
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok == nil { // gitleaks writes null when there are no leaks
+		return nil
+	}
+	if tok != json.Delim('[') {
+		return errors.New("not a JSON array")
+	}
+	for dec.More() {
+		var g gitleaksResult
+		if err := dec.Decode(&g); err != nil {
+			s.Truncated = true
+			return nil
+		}
+		s.addGitleaks(g)
+	}
+	return nil
+}
+
+func (s *scanIngest) addGitleaks(g gitleaksResult) {
+	if s.full() {
+		return
+	}
+	id := scanID(g.RuleID)
+	if id == "" {
+		s.Skipped++
+		return
+	}
+	s.Events++
+	s.note("results", id)
+	s.fact(fmt.Sprintf("gitleaks: rule %s matched a committed secret; unverified, value redacted", id),
+		map[string]any{"description": g.Description, "file": g.File, "start_line": g.StartLine,
+			"commit": g.Commit, "author": g.Author, "date": g.Date})
+}
+
+// ---- semgrep --json ----
+
+type semgrepResult struct {
+	CheckID string `json:"check_id"`
+	Path    string `json:"path"`
+	Start   struct {
+		Line int `json:"line"`
+	} `json:"start"`
+	End struct {
+		Line int `json:"line"`
+	} `json:"end"`
+	Extra struct {
+		Severity string `json:"severity"`
+		Message  string `json:"message"`
+		Metadata struct {
+			CWE   json.RawMessage `json:"cwe"`
+			OWASP json.RawMessage `json:"owasp"`
+		} `json:"metadata"`
+		// 'lines' (the matched source) is not read: a hardcoded-secret rule's
+		// match can contain the secret itself.
+	} `json:"extra"`
+}
+
+func semgrepSeverity(sev string) string {
+	switch strings.ToUpper(strings.TrimSpace(sev)) {
+	case "ERROR":
+		return "high"
+	case "WARNING":
+		return "medium"
+	case "INFO":
+		return "low"
+	default:
+		return "unknown"
+	}
+}
+
+// readSemgrepJSON walks the top-level object's results[] (semgrep --json) and
+// records a tool_output fact per result. A file cut short keeps what it read.
+func readSemgrepJSON(r io.Reader, s *scanIngest) error {
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return errors.New("not a JSON object")
+	}
+	err := func() error {
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if key != "results" {
+				var skip json.RawMessage
+				if err := dec.Decode(&skip); err != nil {
+					return err
+				}
+				continue
+			}
+			if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+				return errors.New("results is not an array")
+			}
+			for dec.More() {
+				var res semgrepResult
+				if err := dec.Decode(&res); err != nil {
+					return err
+				}
+				s.addSemgrep(res)
+			}
+			if _, err := dec.Token(); err != nil { // ']'
+				return err
+			}
+		}
+		_, err := dec.Token() // '}'
+		return err
+	}()
+	if err != nil {
+		s.Truncated = true
+	}
+	return nil
+}
+
+func (s *scanIngest) addSemgrep(res semgrepResult) {
+	if s.full() {
+		return
+	}
+	id := scanID(res.CheckID)
+	if id == "" {
+		s.Skipped++
+		return
+	}
+	s.Events++
+	sev := semgrepSeverity(res.Extra.Severity)
+	s.note("results", id+" ("+sev+")")
+	s.fact(fmt.Sprintf("semgrep: rule %s (severity %s) matched source; unverified static result", id, sev),
+		map[string]any{"message": res.Extra.Message, "path": res.Path,
+			"start_line": res.Start.Line, "end_line": res.End.Line,
+			"cwe": res.Extra.Metadata.CWE, "owasp": res.Extra.Metadata.OWASP})
 }

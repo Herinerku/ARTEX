@@ -33,18 +33,25 @@ misconfiguration — plus SBOM, which many release gates (and EO 14028) require.
 
 ## Integration model
 
-Two tiers, by design:
+Two tiers, both shipped:
 
-1. **Skill-driven (shipped now).** `trivy-scan` / `gitleaks-scan` teach the agent to
-   run the tool, emit JSON, and raise findings through the normal finding tool —
+1. **Skill-driven.** `trivy-scan` / `gitleaks-scan` / `semgrep-scan` teach the agent
+   to run the tool, emit JSON, and raise findings through the normal finding tool —
    the same pattern as `bbot-recon` and `third-party-code-review`. Findings go
    through the standing quality gates (no unproven-reachability claims; secret
-   values are redacted, never copied into a finding). No engine change.
-2. **Structured ingest (follow-on, Go).** `agent/scan_ingest.go` has a per-format
-   parser registry (`nmap-xml`, `nuclei-jsonl`, `httpx-jsonl`, `ffuf-json`) that
-   writes results into the dual graph deterministically. Adding `trivy-json`,
-   `gitleaks-json` and `semgrep-sarif` readers there would make scanner output
-   first-class (not LLM-mediated). That is a Go PR, best done where the toolchain builds.
+   values are redacted, never copied into a finding).
+2. **Structured ingest (deterministic).** `agent/scan_ingest.go` has a per-format
+   parser registry; `trivy-json`, `gitleaks-json` and `semgrep-json` readers join
+   the existing `nmap-xml` / `nuclei-jsonl` / `httpx-jsonl` / `ffuf-json` ones. The
+   agent writes the scanner's JSON to a file and calls `ingest_scan_output` with the
+   format; each result becomes a deterministic `tool_output` **fact** (no LLM
+   transcription) — "unverified" until the planner promotes it to a finding, exactly
+   like a nuclei match. These source scanners yield facts only (no host/url asset).
+   The same untrusted-data discipline as the network parsers applies: only a
+   validated id and the severity enum reach a summary or notable item, every
+   target-shaped field stays inside the one Go-quoted inert fact detail, and **secret
+   values are never read** — the structs omit Trivy `Match`/`Code`, Gitleaks
+   `Secret`/`Match`, and Semgrep's matched `lines`.
 
 ## Operational notes
 
@@ -68,6 +75,5 @@ Two tiers, by design:
 
 - **OWASP ZAP** (active DAST) — heavier (Java); likely a separate scanner worker
   rather than the main image.
-- **Structured `scan_ingest` readers** for Trivy/Gitleaks JSON (tier 2 above).
 - Optional, stack-specific: cloud-posture (Prowler/ScoutSuite), testssl.sh/SSLyze
   for the TLS coverage gap the first recon run flagged.
