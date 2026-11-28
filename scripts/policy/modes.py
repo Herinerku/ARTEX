@@ -38,9 +38,65 @@ _GOAL_IPV4_RE = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?\b")
 _GOAL_LOCALHOST_RE = re.compile(r"(?i)\blocalhost:[0-9]+\b")
 _GOAL_PATH_RE = re.compile(r"(?i)(^|\s)/[a-z0-9_-]+(/[a-z0-9_.-]+)+")
 
+# Default container path of the read-only source-provisioning mount
+# (docker-compose.yml: ./source-in -> /srv/artex-source:ro).
+SOURCE_MOUNT_ROOT = "/srv/artex-source"
+
+# A source name is one bare path label: letters/digits/_/- only. No dots (so it
+# can never be read as a hostname by the seeder's parseTarget), no slashes or ".."
+# (so it can never escape the mount root), bounded length.
+_SOURCE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
 
 class ModeError(ValueError):
     pass
+
+
+def validate_source_name(name: str) -> str:
+    """Return the validated single-label source name, or raise ModeError.
+
+    A name is a bare directory label under the read-only mount root. Dots,
+    slashes, ``..`` and anything host-shaped are refused so the value can never
+    widen into a path escape or be mistaken for a network target.
+    """
+    n = (name or "").strip()
+    if not _SOURCE_NAME_RE.match(n):
+        raise ModeError(
+            f"invalid source name {name!r}: use one bare label matching "
+            "[A-Za-z0-9_-] (no dots, slashes or '..') so it cannot escape the "
+            "mount root or look like a host"
+        )
+    return n
+
+
+def mount_source_location(name: str, mount_root: str = SOURCE_MOUNT_ROOT) -> str:
+    """Absolute container path of a mounted source tree: <mount_root>/<name>."""
+    return mount_root.rstrip("/") + "/" + validate_source_name(name)
+
+
+def source_audit_goal(location: str, *, label: str | None = None) -> str:
+    """Compose the [targetless] goal/seed text for a source-audit task.
+
+    ``location`` is the on-disk path the scanners read (a mounted tree under the
+    source mount, or an uploaded archive in the task work root). The goal is
+    marked ``[targetless]`` so the server goal gate passes and the seeder parses
+    no target from it; the location is a filesystem path, never a URL.
+    """
+    loc = (location or "").strip()
+    if not loc:
+        raise ModeError("a source location is required for a source audit")
+    what = label or loc
+    return (
+        "[targetless] White-box pre-deployment source audit of the "
+        f"operator-provisioned first-party material at {loc} ({what}). Run the "
+        "white-box scanners offline — trivy (--skip-db-update --offline-scan), "
+        "gitleaks and semgrep — against that single location only, write each "
+        "tool's JSON into the work directory, and ingest it with "
+        "ingest_scan_output. Make no network request to any host; there is no "
+        "live target. Success is a documented set of verified supply-chain, "
+        "secret and static-analysis findings (or a clean result) covering that "
+        "source, with no out-of-scope path touched."
+    )
 
 
 def check_goal(goal: str) -> None:
@@ -116,6 +172,7 @@ def build_task_body(
     llm_rotate: bool | None = None,
     credentials=None,
     timeout_seconds: int | None = None,
+    seed_override: bool | None = None,
     modes: dict | None = None,
 ):
     """Return ``(body, constraints)`` for POST /api/tasks.
@@ -159,7 +216,7 @@ def build_task_body(
         "goal": goal.strip(),
         "description": (description or _default_description(m, hosts, goal)).strip(),
         "target_gate": bool(m.get("target_gate", False)),
-        "seed_first_intent": bool(m.get("seed_first_intent", False)),
+        "seed_first_intent": bool(m.get("seed_first_intent", False) if seed_override is None else seed_override),
         "timeout_seconds": timeout,
         "intercept_rules": rules,
     }
@@ -197,3 +254,8 @@ def _assert_safe(m: dict, body: dict) -> None:
         r.get("action") == "allow" for r in body.get("intercept_rules", [])
     ):
         raise ModeError(f"mode {m['name']!r} produced no allow-whitelist; refusing an unscoped task")
+    # An offline mode (source-audit) must carry NO intercept rules at all: it
+    # reaches no network host, so there is nothing to allow and a stray rule
+    # would quietly open egress.
+    if m.get("offline") and body.get("intercept_rules"):
+        raise ModeError(f"mode {m['name']!r} is offline; it must emit no intercept rules (got {len(body['intercept_rules'])})")

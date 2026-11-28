@@ -57,7 +57,31 @@ python3 scripts/policy/cli.py run --mode assessment --scope plts.ai \
 # the staged release pipeline (black-box against the scoped hosts)
 python3 scripts/policy/cli.py release --scope staging.plts.ai --dry-run   # show + validate
 ARTEX_PASSWORD=... python3 scripts/policy/cli.py release --scope staging.plts.ai --report-dir ./reports
+
+# white-box source audit (no live target, no egress) of operator-provisioned source
+#   preferred: a read-only mount — host ./source-in/myapp -> /srv/artex-source/myapp
+ARTEX_PASSWORD=... python3 scripts/policy/cli.py source-audit --source-name myapp --fail-on high
+#   fallback: pack and stage a local path via the upload channel
+ARTEX_PASSWORD=... python3 scripts/policy/cli.py source-audit --source ./myapp --fail-on high
+python3 scripts/policy/cli.py source-audit --source-name myapp --dry-run   # show the body; create nothing
 ```
+
+### Source provisioning (white-box, URL-free)
+
+`source-audit` scans first-party **source** the operator provisions — never a repo
+URL (the seeder would treat a URL as a live target). Two channels, both offline:
+
+- **Read-only mount (preferred).** Drop authorized source at `./source-in/<name>/`;
+  it appears at `/srv/artex-source/<name>` (`:ro`, outside the data dir, so the
+  agent reads it only via Bash and can never modify it). `--source-name <name>`.
+- **Staged archive (fallback).** `--source <localdir|archive>` packs the path and
+  stages it to `drafts/<id>/uploads/` **before** the task exists (no startup race),
+  then the task extracts and scans it. Pass `--data-root` if the server's data dir
+  is not `/app/data`.
+
+The mode carries an **empty allow-whitelist** (zero egress): Trivy runs
+`--skip-db-update --offline-scan`, so pre-seed its DB; Gitleaks/Semgrep are offline
+by construction. See [`docs/expansion/PHASE1_SCANNERS.md`](../../docs/expansion/PHASE1_SCANNERS.md).
 
 > **Whitebox stays out of the task goal.** The release stages are black-box against
 > the scoped hosts. The seeder treats any URL in a goal as a target, so a source

@@ -109,5 +109,70 @@ class GoalGate(unittest.TestCase):
             modes.build_task_body("assessment", ["plts.ai"], "recon baseline")
 
 
+class SourceName(unittest.TestCase):
+    def test_bare_labels_accepted(self):
+        for n in ("myapp", "my_app", "my-app-2", "A1"):
+            self.assertEqual(modes.validate_source_name(n), n)
+
+    def test_host_shaped_and_escapes_rejected(self):
+        for n in ("my.app", "a/b", "../etc", "", "  ", "x" * 65, "a b", "http://x"):
+            with self.assertRaises(modes.ModeError):
+                modes.validate_source_name(n)
+
+    def test_mount_location_composes_under_root(self):
+        loc = modes.mount_source_location("myapp")
+        self.assertEqual(loc, "/srv/artex-source/myapp")
+
+    def test_mount_location_rejects_bad_name(self):
+        with self.assertRaises(modes.ModeError):
+            modes.mount_source_location("../../etc/passwd")
+
+
+class SourceAuditBody(unittest.TestCase):
+    def _body(self, **kw):
+        loc = modes.mount_source_location("myapp")
+        goal = modes.source_audit_goal(loc, label="mounted source myapp")
+        return modes.build_task_body("source-audit", [], goal, **kw)
+
+    def test_goal_is_targetless_and_passes_the_gate(self):
+        goal = modes.source_audit_goal("/srv/artex-source/myapp")
+        self.assertIn("[targetless]", goal)
+        modes.check_goal(goal)  # no raise
+
+    def test_goal_names_no_external_url(self):
+        # Regression guard against the github.com scope-seed incident: a source
+        # audit must never put an http(s) URL in the goal.
+        goal = modes.source_audit_goal("/app/data/drafts/abc/uploads/src.tgz")
+        self.assertNotIn("http://", goal)
+        self.assertNotIn("https://", goal)
+
+    def test_body_is_offline_and_targetgated(self):
+        body, constraints = self._body()
+        self.assertTrue(body["target_gate"])
+        self.assertEqual(body["intercept_rules"], [])  # empty allow-list: zero egress
+        self.assertTrue(body["seed_first_intent"])
+        self.assertTrue(constraints)
+
+    def test_scope_is_ignored_no_rules_leak(self):
+        # Even if a caller passes hosts, source-audit emits no allow rules.
+        loc = modes.mount_source_location("myapp")
+        goal = modes.source_audit_goal(loc)
+        body, _ = modes.build_task_body("source-audit", ["evil.example.com"], goal)
+        self.assertEqual(body["intercept_rules"], [])
+
+    def test_offline_assert_rejects_injected_rule(self):
+        # A hand-built offline mode with a stray allow rule must fail closed.
+        fake = {"source-audit": {"label": "X", "summary": "s", "target_gate": True,
+                                 "offline": True, "allowlist_from_scope": False}}
+        body = {"target_gate": True,
+                "intercept_rules": [{"action": "allow", "kind": "exact_domain", "pattern": "x.com"}]}
+        with self.assertRaises(modes.ModeError):
+            modes._assert_safe({"name": "source-audit", **fake["source-audit"]}, body)
+
+    def test_seed_override_off(self):
+        body, _ = self._body(seed_override=False)
+        self.assertFalse(body["seed_first_intent"])
+
+
 if __name__ == "__main__":
     unittest.main()

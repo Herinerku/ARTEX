@@ -21,6 +21,25 @@ high-signal hits by hand. The standing finding quality gates apply throughout.
 - Semgrep is read-only and makes **no** network request — not to the target, not to
   the registry — when you pass a local `--config`. Always do so (below).
 
+## Source provisioning (how the tree gets here, URL-free)
+
+The source never arrives as a repository URL — naming a repo URL in a task goal
+makes ARTEX's seeder treat it as a live *target* and pollutes scope. Authorized
+first-party source reaches a task through one of two URL-free channels:
+
+- **Read-only mount (preferred).** The operator drops the tree at
+  `/srv/artex-source/<name>` (host `./source-in/<name>`, bind-mounted `:ro`). Read
+  it with Bash; you cannot modify it. It is outside the data dir, so your file
+  tools do not reach it — point semgrep at the absolute mount path and write the
+  JSON into your work directory.
+- **Staged archive (upload fallback).** The operator stages an archive your
+  intent names by absolute path (e.g. `/app/data/drafts/<id>/uploads/<name>.tgz`).
+  Verify it exists, extract it **into your work directory**, then scan the tree.
+
+Both are driven by `source-audit` mode (`scripts/policy/cli.py source-audit`),
+which runs offline with an empty allow-whitelist. If the named location is not
+present, stop and ask the operator — never scan something else.
+
 ## Running it (offline, write JSON, then ingest)
 
 Always scan against the baked rules and emit JSON; never judge from the pretty output.

@@ -109,6 +109,45 @@ class ArtexApi:
         res = self.get(f"/api/report?task={tid}")
         return res if isinstance(res, str) else json.dumps(res)
 
+    def upload_file(self, scope: str, ident: str, filename: str, data: bytes) -> dict:
+        """Upload one file via POST /api/chat/upload (multipart field "file").
+
+        scope="staging" lands it at <workDir>/drafts/<ident>/uploads/<name>
+        (pre-task: no task id needed); scope="task" at
+        <workDir>/tasks/<ident>/main/uploads/<name>. Files are saved 0644 under
+        0755 dirs, so the unprivileged executor can read them by absolute path.
+        Returns the attachment the server recorded (Name/Path/Size).
+        """
+        boundary = "----artexpolicy" + base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("=")
+        name = pathlib.PurePosixPath(filename).name  # the server strips path components too
+        head = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode()
+        tail = f"\r\n--{boundary}--\r\n".encode()
+        payload = head + data + tail
+        r = urllib.request.Request(
+            self.base + f"/api/chat/upload?scope={scope}&id={ident}",
+            data=payload, method="POST",
+        )
+        r.add_header("Authorization", "Bearer " + self.token)
+        r.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+        # Uploads can be large/slow; give them more room than a JSON call.
+        upload_timeout = max(self.timeout, 300)
+        try:
+            with urllib.request.urlopen(r, timeout=upload_timeout) as resp:
+                res = json.loads(resp.read().decode() or "null")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode(errors="replace")[:300]
+            raise ApiError(f"POST /api/chat/upload: HTTP {exc.code}: {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise ApiError(f"POST /api/chat/upload: cannot reach {self.base} ({exc.reason})") from exc
+        atts = (res or {}).get("attachments") if isinstance(res, dict) else None
+        if not atts:
+            raise ApiError(f"upload returned no attachment: {json.dumps(res)[:200]}")
+        return atts[0]
+
     def pause(self, tid: int) -> None:
         self.post(f"/api/tasks/{tid}/control", {"action": "pause"})
 

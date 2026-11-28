@@ -84,6 +84,45 @@ def cmd_run(args) -> int:
     return 0 if (g["passed"] or not g["blocking"]) else 2
 
 
+def cmd_source_audit(args) -> int:
+    if bool(args.source_name) == bool(args.source):
+        print("error: provide exactly one of --source-name (mounted) or --source (local path to upload)",
+              file=sys.stderr)
+        return 1
+
+    if args.dry_run:
+        if args.source_name:
+            loc = modes_mod.mount_source_location(args.source_name, args.mount_root)
+            label = f"mounted source {modes_mod.validate_source_name(args.source_name)}"
+        else:
+            # Show the goal without packing/uploading or creating anything.
+            loc = f"{args.data_root.rstrip('/')}/drafts/<staged>/uploads/<archive>"
+            label = f"uploaded archive from {args.source}"
+        goal = modes_mod.source_audit_goal(loc, label=label)
+        body, constraints = modes_mod.build_task_body(
+            "source-audit", [], goal,
+            llm_profile_ids=_profiles(args.llm_profiles), timeout_seconds=args.timeout,
+        )
+        print(json.dumps({"POST /api/tasks": body, "constraints": constraints}, indent=2))
+        return 0
+
+    gate_cfg = {"fail_on_severity": args.fail_on} if args.fail_on else None
+    res = runner_mod.run_source_audit(
+        _client(args),
+        source_name=args.source_name or None,
+        source_path=args.source or None,
+        mount_root=args.mount_root,
+        data_root=args.data_root,
+        llm_profile_ids=_profiles(args.llm_profiles),
+        timeout_seconds=args.timeout,
+        gate_cfg=gate_cfg,
+        report_dir=args.report_dir,
+    )
+    print(json.dumps({k: res[k] for k in ("task_id", "status", "mode", "gate", "report_path", "source")}, indent=2))
+    g = res["gate"]
+    return 0 if (g["passed"] or not g["blocking"]) else 2
+
+
 def cmd_release(args) -> int:
     wf = runner_mod.load_workflow(args.workflow)
     ctx = {"scope": ", ".join(_split(args.scope))}
@@ -133,6 +172,23 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--report-dir", default=None, dest="report_dir", help="write the ARTEX markdown report here")
     r.add_argument("--dry-run", action="store_true", help="print the task body + constraints; create nothing")
     r.set_defaults(func=cmd_run)
+
+    sa = sub.add_parser("source-audit", help="white-box scan of operator-provisioned source (no live target, no egress)")
+    sa.add_argument("--source-name", default=None, dest="source_name",
+                    help="bare label of a dir under the read-only mount, e.g. myapp => /srv/artex-source/myapp")
+    sa.add_argument("--source", default=None,
+                    help="local path (a directory or an archive) to pack and stage via the upload channel")
+    sa.add_argument("--mount-root", default=modes_mod.SOURCE_MOUNT_ROOT, dest="mount_root",
+                    help=f"container path of the source mount (default {modes_mod.SOURCE_MOUNT_ROOT})")
+    sa.add_argument("--data-root", default="/app/data", dest="data_root",
+                    help="server data dir, for the staged-archive path (default /app/data)")
+    sa.add_argument("--llm-profiles", default="", dest="llm_profiles", help="comma-separated LLM profile ids")
+    sa.add_argument("--timeout", type=int, default=None, help="override the mode's default timeout (seconds)")
+    sa.add_argument("--fail-on", default=None, dest="fail_on",
+                    help="gate: fail if any finding is at/above this severity (low|medium|high|critical)")
+    sa.add_argument("--report-dir", default=None, dest="report_dir", help="write the ARTEX markdown report here")
+    sa.add_argument("--dry-run", action="store_true", help="print the task body + constraints; create/upload nothing")
+    sa.set_defaults(func=cmd_source_audit)
 
     rel = sub.add_parser("release", help="run the staged release-security workflow")
     rel.add_argument("--scope", default="", help="comma-separated hosts for every stage")

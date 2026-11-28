@@ -53,11 +53,51 @@ Two tiers, both shipped:
    values are never read** — the structs omit Trivy `Match`/`Code`, Gitleaks
    `Secret`/`Match`, and Semgrep's matched `lines`.
 
+## Source provisioning — the URL-free channel
+
+White-box tools read a **path**, not a URL. Getting authorized first-party source
+into a task without naming a repo URL (which the seeder would register as a live
+**target** — the reverted github.com incident) is its own capability, shipped as
+two channels and the `source-audit` mode that drives them:
+
+1. **Read-only host mount (preferred).** `docker-compose.yml` bind-mounts host
+   `./source-in` → container `/srv/artex-source:ro`. The operator drops a tree at
+   `./source-in/<name>/` and the agent reads it at `/srv/artex-source/<name>` via
+   Bash. Key properties: it is **read-only** (source can never be modified); it is
+   **outside `/app/data`**, so the file-tool sandbox never reaches it (only Bash,
+   as the unprivileged executor, reads it); and it does **not** affect the
+   agent-isolation self-test, which probes only `data`/`keys`/`config`/`skills`
+   (`server/isolation_unix.go`). The source is present before the task exists, so
+   the task seeds its first intent immediately.
+2. **Staged archive (upload fallback)** — for hosted/remote operation with no host
+   mount. `scripts/policy/cli.py source-audit --source <localdir|archive>` packs
+   the path into a single `.tgz` and stages it via `POST /api/chat/upload?scope=
+   staging` to `drafts/<id>/uploads/` **before** the task is created (the existing
+   pre-task staging scope), so the archive is in place before any worker runs —
+   no startup race. The task's intent names it by absolute path; the agent
+   verifies it, extracts it into the work root, and scans.
+
+Both run under **`source-audit` mode**: `target_gate` on, an **empty
+allow-whitelist** (zero egress — Trivy runs `--skip-db-update --offline-scan`;
+Gitleaks/Semgrep are offline by construction), `[targetless]` goal so the seeder
+parses no target, and `modes.build_task_body` fails closed if any intercept rule
+would leak into an offline mode. The `source-audit` skill orchestrates the three
+scanners and the verify-before-report discipline; `source_name` is validated to a
+single bare label so it can never escape the mount root or look like a host.
+
+```bash
+# mounted tree (preferred): host ./source-in/myapp  ->  /srv/artex-source/myapp
+ARTEX_PASSWORD=... python3 scripts/policy/cli.py source-audit --source-name myapp --fail-on high
+# local path via the upload fallback
+ARTEX_PASSWORD=... python3 scripts/policy/cli.py source-audit --source ./myapp --fail-on high
+```
+
 ## Operational notes
 
 - **Source into scope.** White-box tools read a path/image/IaC tree, not a URL, so
   they apply only when the operator has placed authorized first-party material in
-  the task work root (or named an image the task may pull). The skills enforce this.
+  the task work root (or named an image the task may pull). The skills enforce this,
+  and the source-provisioning channels above are the supported way to do it.
 - **Air-gap.** Gitleaks and Trivy's misconfig/secret/SBOM modes are fully offline.
   Trivy's CVE/SCA DB comes from ghcr.io on first use; under an egress allowlist,
   pre-seed the DB and scan with `--skip-db-update --offline-scan`.
@@ -70,8 +110,9 @@ Two tiers, both shipped:
   which was never contacted). The correct model: run Semgrep/Gitleaks/Trivy **CI-side**
   against the repo checkout (where the source already lives) and feed the policy gate,
   or on source already placed locally in the task work root — the task never fetches a
-  source repo. Providing source to an ARTEX task without naming an external URL (a
-  local mount) is the open follow-on.
+  source repo. Providing source to an ARTEX task without naming an external URL is now
+  shipped as the two source-provisioning channels above (read-only mount / staged
+  archive) under `source-audit` mode — see **Source provisioning** above.
 - **Local dev gotcha.** Skills are baked into the image (`COPY skills/ /app/skills/`)
   but the colima override mounts a named volume over `/app/skills`, which only
   initializes from the image when the volume is **empty**. After adding or changing

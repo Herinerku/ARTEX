@@ -7,8 +7,11 @@ separately without a server.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
+import secrets
+import tarfile
 import time
 
 import gate as gate_mod
@@ -82,6 +85,89 @@ def run_mode(
         "gate": result,
         "report_path": report_path,
     }
+
+
+def _pack_source(path: str) -> tuple[str, bytes]:
+    """Turn a local source path into (filename, bytes) for upload.
+
+    A directory is packed into a single ``<base>.tgz`` (so the server's filename
+    flattening is irrelevant and one file carries the whole tree, ``.git``
+    included for secret-history scans). An existing file (an archive the operator
+    already built) is read as-is.
+    """
+    if os.path.isdir(path):
+        base = os.path.basename(os.path.normpath(path)) or "source"
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            tf.add(path, arcname=base)
+        return f"{base}.tgz", buf.getvalue()
+    if os.path.isfile(path):
+        with open(path, "rb") as fh:
+            return os.path.basename(path), fh.read()
+    raise FileNotFoundError(f"source path not found: {path}")
+
+
+def run_source_audit(
+    api: ArtexApi,
+    *,
+    source_name: str | None = None,
+    source_path: str | None = None,
+    mount_root: str = modes_mod.SOURCE_MOUNT_ROOT,
+    data_root: str = "/app/data",
+    name: str | None = None,
+    llm_profile_ids=None,
+    timeout_seconds: int | None = None,
+    gate_cfg: dict | None = None,
+    report_dir: str | None = None,
+    poll_s: int = 20,
+) -> dict:
+    """White-box source audit: scan operator-provisioned first-party source.
+
+    Exactly one channel:
+      - ``source_name``: a bare label under the read-only mount
+        (``<mount_root>/<name>``) — present before the task exists, so the task
+        seeds immediately.
+      - ``source_path``: a local directory or archive. It is packed and staged
+        (POST /api/chat/upload?scope=staging) to ``drafts/<id>/uploads/`` BEFORE
+        the task is created, so the source is in place before any worker runs —
+        no startup race. Referenced by absolute path under ``data_root``.
+
+    No live target, no egress (``source-audit`` mode carries an empty
+    allow-whitelist). Returns the ``run_mode`` result plus a ``source`` record.
+    """
+    if bool(source_name) == bool(source_path):
+        raise ValueError("provide exactly one of source_name (mounted) or source_path (upload)")
+
+    staged = None
+    if source_name:
+        loc = modes_mod.mount_source_location(source_name, mount_root)
+        label = f"mounted source {modes_mod.validate_source_name(source_name)}"
+        _log(f"source: mounted tree {loc}")
+    else:
+        fname, data = _pack_source(source_path)
+        draft = "srcaudit-" + secrets.token_hex(8)
+        att = api.upload_file("staging", draft, fname, data)
+        staged_name = (att.get("Name") if isinstance(att, dict) else None) or fname
+        loc = f"{data_root.rstrip('/')}/drafts/{draft}/uploads/{staged_name}"
+        label = f"uploaded archive {staged_name}"
+        staged = {"draft": draft, "name": staged_name, "bytes": len(data)}
+        _log(f"source: staged {len(data)} bytes -> {loc}")
+
+    goal = modes_mod.source_audit_goal(loc, label=label)
+    res = run_mode(
+        api,
+        mode="source-audit",
+        scope_hosts=[],
+        goal=goal,
+        name=name or f"Source audit - {label}",
+        llm_profile_ids=llm_profile_ids,
+        timeout_seconds=timeout_seconds,
+        gate_cfg=gate_cfg,
+        report_dir=report_dir,
+        poll_s=poll_s,
+    )
+    res["source"] = {"location": loc, "staged": staged}
+    return res
 
 
 def load_workflow(path: str) -> dict:

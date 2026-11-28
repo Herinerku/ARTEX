@@ -83,6 +83,13 @@ services:
       # Mount skills/ from the project root into the container (overriding the image's built-in /app/skills);
       # skill changes require no image rebuild — the container reads the host copy.
       - ./skills:/app/skills
+      # Read-only source-provisioning mount for white-box / pre-deployment scans (source-audit mode).
+      # Drop AUTHORIZED first-party source at ./source-in/<name>/ on the host; the agent reads it at
+      # /srv/artex-source/<name> via Bash and can never modify it (:ro). It lives OUTSIDE /app/data,
+      # so the file-tool sandbox never reaches it and the agent-isolation self-test (which probes only
+      # data/keys/config/skills) is unaffected. No URL is ever named, so the seeder registers no target.
+      # The directory is created on first `docker compose up` if absent; leaving it empty is harmless.
+      - ./source-in:/srv/artex-source:ro
     restart: unless-stopped
 
 volumes:

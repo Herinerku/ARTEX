@@ -5,8 +5,11 @@ Run: python3 -m unittest discover -s scripts/policy -p 'test_*.py' -v
 """
 from __future__ import annotations
 
+import io
 import os
 import sys
+import tarfile
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -42,6 +45,37 @@ class ReleaseWorkflow(unittest.TestCase):
         for st in self.wf["stages"]:
             self.assertNotIn("http://", st["goal"], f"stage {st['stage']} names a URL")
             self.assertNotIn("https://", st["goal"], f"stage {st['stage']} names a URL")
+
+
+class PackSource(unittest.TestCase):
+    def test_directory_packs_to_tgz_with_tree(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "myapp")
+            os.makedirs(os.path.join(src, "sub"))
+            with open(os.path.join(src, "a.txt"), "w") as fh:
+                fh.write("x")
+            with open(os.path.join(src, "sub", "b.txt"), "w") as fh:
+                fh.write("y")
+            fname, data = runner._pack_source(src)
+            self.assertEqual(fname, "myapp.tgz")
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+                names = tf.getnames()
+            # tree preserved under the base dir name
+            self.assertIn("myapp/a.txt", names)
+            self.assertIn("myapp/sub/b.txt", names)
+
+    def test_existing_archive_read_as_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "bundle.tgz")
+            with open(p, "wb") as fh:
+                fh.write(b"\x1f\x8bPAYLOAD")
+            fname, data = runner._pack_source(p)
+            self.assertEqual(fname, "bundle.tgz")
+            self.assertEqual(data, b"\x1f\x8bPAYLOAD")
+
+    def test_missing_path_raises(self):
+        with self.assertRaises(FileNotFoundError):
+            runner._pack_source("/nonexistent/path/xyz")
 
 
 if __name__ == "__main__":

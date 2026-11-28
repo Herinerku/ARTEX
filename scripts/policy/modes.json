@@ -47,6 +47,22 @@
         "Preserve raw evidence (requests, responses, hashes) for every confirmed issue."
       ],
       "requires_isolated_instance": true
+    },
+    "source-audit": {
+      "label": "Source audit",
+      "summary": "White-box, pre-deployment scan of operator-provisioned first-party source. No live target, no egress.",
+      "target_gate": true,
+      "allowlist_from_scope": false,
+      "require_scope": false,
+      "seed_first_intent": true,
+      "offline": true,
+      "default_timeout_seconds": 2400,
+      "recommended_noise_profile": "quiet",
+      "recommended_budget_tokens": 0,
+      "constraints": [
+        "Source-audit mode: white-box analysis of the single operator-provisioned first-party source location named in your intent ONLY. There is no live target. Make NO network request to any host: do not fetch a repository, a dependency, or a vulnerability database over the network. Run trivy (with --skip-db-update --offline-scan), gitleaks and semgrep against the provisioned source tree, write each tool's JSON to your work directory, and ingest it with ingest_scan_output. Every result is unverified until you confirm it in the source; a secret is evidence of a leak, never a value to copy.",
+        "Scan only the one provisioned location you were given. Never scan an unrelated package, image, or path, and never reach outside it. If the provisioned source is not present where your intent says it is, stop and ask the operator (ask_operator) rather than scanning anything else."
+      ]
     }
   }
 }

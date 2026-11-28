@@ -1,0 +1,4 @@
+# Operator-provisioned source is never committed. Track only the docs for this dir.
+*
+!.gitignore
+!README.md

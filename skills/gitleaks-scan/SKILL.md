@@ -18,6 +18,26 @@ finding quality gates apply to everything you raise from it.
   provided or fetched into the work root. Never point it at an unrelated repository.
 - It is read-only. It does not reach the target or the network at all.
 
+## Source provisioning (how the tree gets here, URL-free)
+
+The source never arrives as a repository URL — naming a repo URL in a task goal
+makes ARTEX's seeder treat it as a live *target* and pollutes scope. Authorized
+first-party source reaches a task through one of two URL-free channels:
+
+- **Read-only mount (preferred).** The operator drops the tree at
+  `/srv/artex-source/<name>` (host `./source-in/<name>`, bind-mounted `:ro`). Read
+  it with Bash; you cannot modify it. It is outside the data dir, so your file
+  tools do not reach it — point gitleaks at the absolute mount path and write the
+  JSON into your work directory.
+- **Staged archive (upload fallback).** The operator stages an archive your
+  intent names by absolute path (e.g. `/app/data/drafts/<id>/uploads/<name>.tgz`).
+  Verify it exists, extract it **into your work directory** (the `.git` directory
+  is included so `gitleaks git` can scan history), then scan the tree.
+
+Both are driven by `source-audit` mode (`scripts/policy/cli.py source-audit`),
+which runs offline with an empty allow-whitelist. If the named location is not
+present, stop and ask the operator — never scan something else.
+
 ## Running it (write JSON, then ingest)
 
 ```bash
