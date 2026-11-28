@@ -1,12 +1,12 @@
 {
-  "_comment": "Release-security workflow (blueprint section 10) as ordered, mode-configured stages with per-stage gates. {scope} and {targets} are substituted from --scope at run time. 'standards' tags are documentation only: the embedded knowledge pack carries ATT&CK/WSTG/CWE, not ASVS/API-Top10/MASVS, so these map acceptance criteria for the report/reviewer, not a runtime lookup (extending the pack is a separate follow-on).",
+  "_comment": "Release-security workflow (blueprint section 10) as ordered, mode-configured stages with per-stage gates. {scope} is substituted from --scope and {source} from --source at run time ({source} defaults to 'none given'). The pr stage is the shift-left stage: besides the black-box pass it runs the whitebox scanners (semgrep-scan/gitleaks-scan/trivy-scan) on the application source and ingests their output via ingest_scan_output (semgrep-json/gitleaks-json/trivy-json). 'standards' tags are documentation only: the embedded knowledge pack carries ATT&CK/WSTG/CWE, not ASVS/API-Top10/MASVS, so these map acceptance criteria for the report/reviewer, not a runtime lookup (extending the pack is a separate follow-on).",
   "name": "release",
   "stages": [
     {
       "stage": "pr",
       "mode": "assessment",
       "timeout_seconds": 1200,
-      "goal": "Pre-merge safety pass over {scope}: surface exposed configuration, leaked secrets, dependency/version exposure, missing security headers and authorization gaps reachable without authentication. Discovery and safe verification only.",
+      "goal": "Pre-merge safety pass over {scope}. Black-box arm: surface exposed configuration, leaked secrets, dependency/version exposure, missing security headers and authorization gaps reachable without authentication; discovery and safe verification only. White-box arm (shift-left): run the pre-release scanners on the first-party application source and ingest each result structurally rather than by hand. If a source location is given ({source}), fetch it into the work root first under the third-party-code-review gate; otherwise scan source already present. Run semgrep-scan (SAST, code-logic flaws), gitleaks-scan (committed secrets), and trivy-scan (vulnerable dependencies, IaC misconfiguration, SBOM); write each tool JSON to a file and call ingest_scan_output with the matching format (semgrep-json, gitleaks-json, trivy-json). Every scanner result is unverified until confirmed, and never copy a secret value into a finding.",
       "gate": { "advisory": true },
       "standards": { "asvs_refs": ["V14-Config", "V1-Architecture"], "api_top10_refs": ["API8-Security-Misconfiguration"] }
     },

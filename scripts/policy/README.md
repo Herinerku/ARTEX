@@ -57,6 +57,10 @@ python3 scripts/policy/cli.py run --mode assessment --scope plts.ai \
 # the staged release pipeline
 python3 scripts/policy/cli.py release --scope staging.plts.ai --dry-run   # show + validate
 ARTEX_PASSWORD=... python3 scripts/policy/cli.py release --scope staging.plts.ai --report-dir ./reports
+
+# with a source repo: the pr stage also runs the whitebox scanners on it
+ARTEX_PASSWORD=... python3 scripts/policy/cli.py release \
+    --scope staging.plts.ai --source github.com/acme/app --report-dir ./reports
 ```
 
 **Exit codes:** `0` pass (or advisory), `1` error, `2` a blocking gate failed —

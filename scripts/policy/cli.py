@@ -86,7 +86,7 @@ def cmd_run(args) -> int:
 
 def cmd_release(args) -> int:
     wf = runner_mod.load_workflow(args.workflow)
-    ctx = {"scope": ", ".join(_split(args.scope))}
+    ctx = {"scope": ", ".join(_split(args.scope)), "source": (args.source or "none given")}
     if args.dry_run:
         print(runner_mod.describe_workflow(wf, ctx))
         # also validate each stage body builds
@@ -136,6 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     rel = sub.add_parser("release", help="run the staged release-security workflow")
     rel.add_argument("--scope", default="", help="comma-separated hosts for every stage")
+    rel.add_argument("--source", default=None,
+                     help="application source for the pr stage's whitebox scan (a repo URL/location the agent fetches under the code-review gate); omit to scan source already in the work root")
     rel.add_argument("--workflow", default=DEFAULT_WORKFLOW, help="workflow json (default workflows/release.json)")
     rel.add_argument("--llm-profiles", default="", dest="llm_profiles", help="comma-separated LLM profile ids")
     rel.add_argument("--report-dir", default=None, dest="report_dir", help="write per-stage markdown reports here")

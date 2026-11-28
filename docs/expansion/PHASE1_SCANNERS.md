@@ -61,9 +61,11 @@ Two tiers, both shipped:
 - **Air-gap.** Gitleaks and Trivy's misconfig/secret/SBOM modes are fully offline.
   Trivy's CVE/SCA DB comes from ghcr.io on first use; under an egress allowlist,
   pre-seed the DB and scan with `--skip-db-update --offline-scan`.
-- **Release workflow.** These are the whitebox arm of the §10 PR stage (Semgrep /
-  Gitleaks / Trivy-fs on the repo, no running app needed); the staging/deep-audit
-  stages remain the black-box arm (nuclei/sqlmap/dalfox + Trivy image).
+- **Release workflow (wired).** The §10 `pr` stage (`scripts/policy/workflows/release.json`)
+  now directs these three as its whitebox arm — Semgrep/Gitleaks/Trivy on the source,
+  ingested via `ingest_scan_output` — with `cli.py release --source <repo>` naming the
+  source; the staging/deep-audit stages remain the black-box arm (nuclei/sqlmap/dalfox
+  + Trivy image). The PR gate stays advisory.
 - **Local dev gotcha.** Skills are baked into the image (`COPY skills/ /app/skills/`)
   but the colima override mounts a named volume over `/app/skills`, which only
   initializes from the image when the volume is **empty**. After adding or changing
