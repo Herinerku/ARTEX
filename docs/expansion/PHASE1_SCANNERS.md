@@ -1,0 +1,69 @@
+# ARTEX expansion — pre-release / whitebox scanner track
+
+ARTEX already ships strong **black-box, running-app** teeth: nuclei (+ a baked
+10k+ template set), sqlmap, dalfox, ffuf, katana, httpx, subfinder. What it
+lacked was the **white-box, pre-deployment** side — scanning an application's
+*source, dependencies, images and IaC* before it ships. This track adds that,
+starting with two tools.
+
+## What was added
+
+| Tool | Domain | Offline? | Skill |
+| --- | --- | --- | --- |
+| **Trivy** `v0.76.2` | dependency/SCA (npm, pip, Go, Maven, Gradle, Cargo, Composer…), container-image CVEs, IaC misconfiguration (Terraform/CFN/K8s/Dockerfile), **SBOM** (SPDX/CycloneDX) | misconfig/secret/SBOM: yes; CVE/SCA needs a one-time DB fetch or a pre-seeded cache | `trivy-scan` |
+| **Gitleaks** `v8.30.1` | committed secrets (keys, tokens, private keys) in a tree or full git history | fully offline (embedded rules) | `gitleaks-scan` |
+
+Both are single static Go binaries, installed in the Dockerfile `tools` stage via
+the same version-pinned, SHA-256-verified `fetch` path as nuclei/httpx/ffuf/etc.,
+for `amd64` and `arm64`. They land in `/usr/local/bin` and need no runtime network
+to the target.
+
+## Why these first
+
+They are **stack-agnostic** (auto-detect the language/ecosystem), **lightweight**
+(static binaries, fast builds), and cover the three highest-value pre-release
+classes — vulnerable dependencies, committed secrets, and IaC/container
+misconfiguration — plus SBOM, which many release gates (and EO 14028) require.
+
+## Integration model
+
+Two tiers, by design:
+
+1. **Skill-driven (shipped now).** `trivy-scan` / `gitleaks-scan` teach the agent to
+   run the tool, emit JSON, and raise findings through the normal finding tool —
+   the same pattern as `bbot-recon` and `third-party-code-review`. Findings go
+   through the standing quality gates (no unproven-reachability claims; secret
+   values are redacted, never copied into a finding). No engine change.
+2. **Structured ingest (follow-on, Go).** `agent/scan_ingest.go` has a per-format
+   parser registry (`nmap-xml`, `nuclei-jsonl`, `httpx-jsonl`, `ffuf-json`) that
+   writes results into the dual graph deterministically. Adding `trivy-json` and
+   `gitleaks-json` readers there would make scanner output first-class (not
+   LLM-mediated). That is a Go PR, best done where the toolchain builds.
+
+## Operational notes
+
+- **Source into scope.** White-box tools read a path/image/IaC tree, not a URL, so
+  they apply only when the operator has placed authorized first-party material in
+  the task work root (or named an image the task may pull). The skills enforce this.
+- **Air-gap.** Gitleaks and Trivy's misconfig/secret/SBOM modes are fully offline.
+  Trivy's CVE/SCA DB comes from ghcr.io on first use; under an egress allowlist,
+  pre-seed the DB and scan with `--skip-db-update --offline-scan`.
+- **Release workflow.** These are the whitebox arm of the §10 PR stage (Semgrep /
+  Gitleaks / Trivy-fs on the repo, no running app needed); the staging/deep-audit
+  stages remain the black-box arm (nuclei/sqlmap/dalfox + Trivy image).
+- **Local dev gotcha.** Skills are baked into the image (`COPY skills/ /app/skills/`)
+  but the colima override mounts a named volume over `/app/skills`, which only
+  initializes from the image when the volume is **empty**. After adding or changing
+  a shipped skill, refresh it: `docker compose rm -sf artex && docker volume rm
+  artex_artex-skills && docker compose up -d artex` (data/keys volumes are untouched;
+  the isolation self-test still passes).
+
+## Roadmap for this track
+
+- **Semgrep** (SAST) — next; installs as an isolated venv (like bbot), with a baked
+  rules set (mirroring the nuclei-templates bake) for offline use.
+- **OWASP ZAP** (active DAST) — heavier (Java); likely a separate scanner worker
+  rather than the main image.
+- **Structured `scan_ingest` readers** for Trivy/Gitleaks JSON (tier 2 above).
+- Optional, stack-specific: cloud-posture (Prowler/ScoutSuite), testssl.sh/SSLyze
+  for the TLS coverage gap the first recon run flagged.
