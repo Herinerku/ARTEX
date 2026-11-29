@@ -45,6 +45,14 @@ justify it, and every autonomous action passes through scope rules, approval gat
 
 ## Quick start
 
+**Easiest (macOS): double-click `artex.command`** in Finder — or run `./artex.command`. It
+starts the Docker engine (launching colima if that is your runtime), brings the stack up,
+waits until the API is healthy, then reads `GET /api/auth/status` and either copies the
+one-time setup token to your clipboard and opens `/setup`, or opens `/login` — so first-run
+setup and logging back in need no terminal. `./artex.command --stop` brings the stack down;
+`--no-build` skips the image rebuild. It targets the Docker Compose deployment; the manual
+steps below do the same thing by hand (and `start.sh` covers the prebuilt-binary path).
+
 ```bash
 git clone https://github.com/BaaRai/ARTEX.git
 cd ARTEX
