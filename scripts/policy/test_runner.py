@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s scripts/policy -p 'test_*.py' -v
 from __future__ import annotations
 
 import io
+import json
 import os
 import sys
 import tarfile
@@ -14,6 +15,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import bundle  # noqa: E402
 import modes  # noqa: E402
 import runner  # noqa: E402
 
@@ -76,6 +78,66 @@ class PackSource(unittest.TestCase):
     def test_missing_path_raises(self):
         with self.assertRaises(FileNotFoundError):
             runner._pack_source("/nonexistent/path/xyz")
+
+
+class _FakeApi:
+    """Offline stand-in for ArtexApi, enough for collect_bundle."""
+
+    # A real HS256 token with payload {"sub":"ARTEX",...} so _token_subject works.
+    token = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJzdWIiOiJBUlRFWCIsImlhdCI6MH0."
+        "sig"
+    )
+
+    def report_markdown(self, tid):
+        return f"# Report for task {tid}\n"
+
+    def findings(self, tid):
+        return [{"id": 1, "severity": "medium", "title": "x"}]
+
+    def get_task(self, tid):
+        return {"id": tid, "status": "done", "goal": "[targetless] audit", "target_gate": True}
+
+    def findings_evidence_zip(self, tid):
+        return b"PK\x03\x04fake-zip"
+
+
+class CollectBundle(unittest.TestCase):
+    def setUp(self):
+        os.environ["ARTEX_BUNDLE_KEY"] = "collect-test-key"
+
+    def tearDown(self):
+        os.environ.pop("ARTEX_BUNDLE_KEY", None)
+
+    def test_produces_verifiable_bundle(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "bundle")
+            res = runner.collect_bundle(
+                _FakeApi(), 42, out_dir=out,
+                authorization="ticket PLTS-9", sign_cmd=None,
+                tar=True, now_utc="2026-11-29T00:00:00Z",
+            )
+            self.assertEqual(res["signature_alg"], "HMAC-SHA256")
+            self.assertIn("findings-evidence.zip", res["artifacts"])
+            self.assertTrue(os.path.exists(res["tar_path"]))
+            # operator pulled from the JWT subject; authorization + tools recorded
+            m = json.loads(open(os.path.join(out, "manifest.json")).read())
+            self.assertEqual(m["provenance"]["operator"], "ARTEX")
+            self.assertEqual(m["provenance"]["authorization"], "ticket PLTS-9")
+            self.assertEqual(m["provenance"]["findings_count"], 1)
+            self.assertEqual(m["producer"]["tools"], runner.SCANNER_VERSIONS)
+            # the bundle verifies with the same env key that sealed it
+            v = bundle.verify_bundle(out)
+            self.assertTrue(v["ok"], v["problems"])
+
+    def test_no_traffic_omits_zip(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "bundle")
+            res = runner.collect_bundle(_FakeApi(), 7, out_dir=out,
+                                        with_traffic=False, now_utc="2026-11-29T00:00:00Z")
+            self.assertNotIn("findings-evidence.zip", res["artifacts"])
+            self.assertTrue(bundle.verify_bundle(out)["ok"])
 
 
 if __name__ == "__main__":

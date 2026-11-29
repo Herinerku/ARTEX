@@ -17,10 +17,11 @@ closed if a body would disable a gate or leave a scoped mode unscoped.
 | `api.py` | Bearer-auth REST client (`ArtexApi`), `mint_jwt`, `resolve_token` |
 | `modes.json` / `modes.py` | mode presets + `build_task_body` (composes the `POST /api/tasks` body) |
 | `gate.py` | turn a task's findings into a pass/fail decision |
-| `runner.py` | `run_mode` (one task) and `run_release` (staged workflow) |
-| `cli.py` | `modes` / `run` / `release` commands |
+| `bundle.py` | canonical manifest + content hashes + HMAC / external seal + verify (pure) |
+| `runner.py` | `run_mode`, `run_release`, `run_source_audit`, `collect_bundle` |
+| `cli.py` | `modes` / `run` / `source-audit` / `release` / `bundle` / `verify-bundle` |
 | `workflows/release.json` | the §10 stages + per-stage gates + standards tags |
-| `test_modes.py`, `test_gate.py` | offline unit tests (no server) |
+| `test_modes.py`, `test_gate.py`, `test_bundle.py`, `test_runner.py` | offline unit tests (no server) |
 
 ## Auth (no secrets in argv)
 
@@ -64,7 +65,40 @@ ARTEX_PASSWORD=... python3 scripts/policy/cli.py source-audit --source-name myap
 #   fallback: pack and stage a local path via the upload channel
 ARTEX_PASSWORD=... python3 scripts/policy/cli.py source-audit --source ./myapp --fail-on high
 python3 scripts/policy/cli.py source-audit --source-name myapp --dry-run   # show the body; create nothing
+
+# signed evidence bundle for a completed task (defensible, tamper-evident deliverable)
+export ARTEX_BUNDLE_KEY=...        # or ARTEX_JWT_KEY=/path/to/jwt.key — the HMAC sealing key
+ARTEX_PASSWORD=... python3 scripts/policy/cli.py bundle --task 123 \
+    --authorization "ticket PLTS-123, scoped by heru 2026-11-29" --tar
+python3 scripts/policy/cli.py verify-bundle --bundle ./bundle-task-123.tgz   # offline; exit 2 on tampering
 ```
+
+### Evidence bundle (signed, tamper-evident)
+
+`bundle` wraps a completed task's output — report, findings, task record
+(provenance), and by default the per-finding evidence zip with its recorded
+request/response traffic — in a directory (and optionally a `.tgz`) with a
+canonical `manifest.json` that lists every file's size and SHA-256, plus a
+detached `signature.json`. `verify-bundle` re-hashes everything, recomputes the
+manifest digest and checks the seal **offline**, exiting `2` on any tampering
+(an edited artifact, a reformatted/edited manifest, an injected unlisted file,
+or a wrong key). The manifest records the **operator** (JWT subject) and the
+`--authorization` scope note, so the bundle carries its own provenance.
+
+Two seals — the default needs zero setup, the opt-in is third-party-presentable:
+
+- **HMAC-SHA256 (default)** keyed from `ARTEX_BUNDLE_KEY` or the deployment's
+  `jwt.key`. This is a *symmetric integrity seal*: it proves the bundle was not
+  altered by anyone lacking the key, **but a verifier holds the same secret and
+  can therefore also forge it** — an internal tamper-evidence seal, not
+  third-party chain-of-custody.
+- **External asymmetric** via `--sign-cmd` (e.g. `openssl dgst -sha256 -sign
+  priv.pem`): the operator holds the private key, verifiers hold only the public
+  key. Verify with `--verify-cmd "openssl dgst -sha256 -verify pub.pem
+  -signature {sig}"` (`{sig}` is the signature file; manifest bytes on stdin).
+
+The sealing key is read from the environment, never from argv. Design:
+[`docs/expansion/PHASE2_EVIDENCE_BUNDLE.md`](../../docs/expansion/PHASE2_EVIDENCE_BUNDLE.md).
 
 ### Source provisioning (white-box, URL-free)
 

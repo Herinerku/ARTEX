@@ -109,6 +109,35 @@ class ArtexApi:
         res = self.get(f"/api/report?task={tid}")
         return res if isinstance(res, str) else json.dumps(res)
 
+    def get_task(self, tid: int) -> dict:
+        t = self.get(f"/api/tasks/{tid}")
+        if not isinstance(t, dict):
+            raise ApiError(f"unexpected task payload: {json.dumps(t)[:200]}")
+        return t
+
+    def get_bytes(self, path: str) -> bytes:
+        """Raw GET for binary downloads (e.g. the md-zip evidence export)."""
+        r = urllib.request.Request(self.base + path, method="GET")
+        r.add_header("Authorization", "Bearer " + self.token)
+        timeout = max(self.timeout, 300)  # exports can be large
+        try:
+            with urllib.request.urlopen(r, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode(errors="replace")[:300]
+            raise ApiError(f"GET {path}: HTTP {exc.code}: {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise ApiError(f"GET {path}: cannot reach {self.base} ({exc.reason})") from exc
+
+    def findings_evidence_zip(self, tid: int) -> bytes:
+        """The per-finding markdown + recorded request/response traffic, zipped.
+
+        GET /api/exploration/findings/export?scope=filtered&task_id=<id>&format=md-zip.
+        """
+        return self.get_bytes(
+            f"/api/exploration/findings/export?scope=filtered&task_id={tid}&format=md-zip"
+        )
+
     def upload_file(self, scope: str, ident: str, filename: str, data: bytes) -> dict:
         """Upload one file via POST /api/chat/upload (multipart field "file").
 

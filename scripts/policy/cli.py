@@ -29,6 +29,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import api as api_mod       # noqa: E402
+import bundle as bundle_mod  # noqa: E402
 import modes as modes_mod   # noqa: E402
 import runner as runner_mod  # noqa: E402
 
@@ -123,6 +124,50 @@ def cmd_source_audit(args) -> int:
     return 0 if (g["passed"] or not g["blocking"]) else 2
 
 
+def cmd_bundle(args) -> int:
+    out = args.out or f"./bundle-task-{args.task}"
+    res = runner_mod.collect_bundle(
+        _client(args),
+        args.task,
+        out_dir=out,
+        with_traffic=not args.no_traffic,
+        authorization=args.authorization,
+        sign_cmd=args.sign_cmd or None,
+        tar=args.tar,
+    )
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def cmd_verify_bundle(args) -> int:
+    target = args.bundle
+    tmp = None
+    try:
+        if os.path.isfile(target):
+            import tarfile
+            import tempfile
+            tmp = tempfile.mkdtemp(prefix="artex-verify-")
+            with tarfile.open(target, "r:*") as tf:
+                try:
+                    tf.extractall(tmp, filter="data")  # py3.12+ safe extraction
+                except TypeError:
+                    tf.extractall(tmp)
+            entries = [os.path.join(tmp, e) for e in os.listdir(tmp)]
+            dirs = [e for e in entries if os.path.isdir(e)]
+            target = dirs[0] if len(dirs) == 1 else tmp
+        res = bundle_mod.verify_bundle(target, verify_cmd=args.verify_cmd or None)
+    finally:
+        if tmp:
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+    print(json.dumps(res, indent=2))
+    if res["ok"]:
+        print("OK: bundle intact and seal verified.", file=sys.stderr)
+    else:
+        print("FAIL: " + "; ".join(res["problems"]), file=sys.stderr)
+    return 0 if res["ok"] else 2
+
+
 def cmd_release(args) -> int:
     wf = runner_mod.load_workflow(args.workflow)
     ctx = {"scope": ", ".join(_split(args.scope))}
@@ -190,6 +235,28 @@ def build_parser() -> argparse.ArgumentParser:
     sa.add_argument("--dry-run", action="store_true", help="print the task body + constraints; create/upload nothing")
     sa.set_defaults(func=cmd_source_audit)
 
+    b = sub.add_parser("bundle", help="assemble a signed evidence bundle for a completed task")
+    b.add_argument("--task", type=int, required=True, help="the completed task id")
+    b.add_argument("--out", default=None, help="bundle directory (default ./bundle-task-<id>)")
+    b.add_argument("--no-traffic", action="store_true", dest="no_traffic",
+                   help="omit the per-finding evidence zip (recorded request/response traffic)")
+    b.add_argument("--authorization", default=None,
+                   help="scope-provenance note recorded in the manifest (ticket, who scoped it, when)")
+    b.add_argument("--sign-cmd", default=None, dest="sign_cmd",
+                   help="external asymmetric signer reading the manifest on stdin, e.g. "
+                        "'openssl dgst -sha256 -sign priv.pem' (default: HMAC-SHA256 from "
+                        "ARTEX_BUNDLE_KEY / jwt.key)")
+    b.add_argument("--tar", action="store_true", help="also emit <out>.tgz")
+    b.set_defaults(func=cmd_bundle)
+
+    vb = sub.add_parser("verify-bundle", help="re-hash and verify a bundle's seal (offline)")
+    vb.add_argument("--bundle", required=True, help="bundle directory or .tgz")
+    vb.add_argument("--verify-cmd", default=None, dest="verify_cmd",
+                    help="external verifier for an asymmetric seal; {sig} is the signature file, "
+                         "manifest bytes on stdin, e.g. "
+                         "'openssl dgst -sha256 -verify pub.pem -signature {sig}'")
+    vb.set_defaults(func=cmd_verify_bundle)
+
     rel = sub.add_parser("release", help="run the staged release-security workflow")
     rel.add_argument("--scope", default="", help="comma-separated hosts for every stage")
     rel.add_argument("--workflow", default=DEFAULT_WORKFLOW, help="workflow json (default workflows/release.json)")
@@ -204,7 +271,8 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (modes_mod.ModeError, api_mod.ApiError, ValueError, FileNotFoundError) as exc:
+    except (modes_mod.ModeError, api_mod.ApiError, bundle_mod.BundleError,
+            ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

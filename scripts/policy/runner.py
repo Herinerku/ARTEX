@@ -7,6 +7,7 @@ separately without a server.
 """
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -14,9 +15,20 @@ import secrets
 import tarfile
 import time
 
+import bundle as bundle_mod
 import gate as gate_mod
 import modes as modes_mod
-from api import ArtexApi
+from api import ApiError, ArtexApi
+
+# Policy-layer version, and the scanner versions baked into the ARTEX image
+# (see docs/expansion/PHASE1_SCANNERS.md). Declared here as run provenance;
+# update alongside the Dockerfile pins.
+POLICY_VERSION = "artex-policy/1"
+SCANNER_VERSIONS = {
+    "trivy": "v0.76.2",
+    "gitleaks": "v8.30.1",
+    "semgrep": "v1.187.0",
+}
 
 
 def _log(msg: str) -> None:
@@ -168,6 +180,94 @@ def run_source_audit(
     )
     res["source"] = {"location": loc, "staged": staged}
     return res
+
+
+def _token_subject(token: str) -> str | None:
+    """Best-effort JWT subject (sub) for attribution — decode only, no verify."""
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+        return str(claims.get("sub", "")) or None
+    except Exception:  # noqa: BLE001 - attribution is advisory
+        return None
+
+
+def collect_bundle(
+    api: ArtexApi,
+    task_id: int,
+    *,
+    out_dir: str,
+    with_traffic: bool = True,
+    authorization: str | None = None,
+    sign_cmd: str | None = None,
+    producer_tools: dict | None = None,
+    tar: bool = False,
+    now_utc: str | None = None,
+) -> dict:
+    """Assemble a signed evidence bundle for a completed task.
+
+    Pulls the report, findings, task record and (optionally) the per-finding
+    evidence zip with its recorded traffic, hashes them into a canonical
+    manifest, seals it (external asymmetric when ``sign_cmd`` is given, else
+    HMAC from ARTEX_BUNDLE_KEY / jwt.key), and writes the bundle to ``out_dir``.
+    """
+    tid = int(task_id)
+    _log(f"collecting evidence for task #{tid}")
+    report_md = api.report_markdown(tid)
+    findings = api.findings(tid)
+    task = api.get_task(tid)
+
+    artifacts: dict[str, bytes] = {
+        "report.md": report_md.encode("utf-8"),
+        "findings.json": bundle_mod.canonical_json(findings),
+        "task.json": bundle_mod.canonical_json(task),
+    }
+    if with_traffic:
+        try:
+            artifacts["findings-evidence.zip"] = api.findings_evidence_zip(tid)
+            _log(f"included findings-evidence.zip ({len(artifacts['findings-evidence.zip'])} bytes)")
+        except ApiError as exc:
+            _log(f"warning: evidence zip unavailable, omitting it: {exc}")
+
+    provenance = {
+        "task_id": tid,
+        "operator": _token_subject(api.token) or "unknown",
+        "authorization": authorization or "",
+        "findings_count": len(findings),
+    }
+    for k in ("status", "goal", "created_at", "finished_at", "updated_at"):
+        if isinstance(task, dict) and task.get(k) is not None:
+            provenance[k] = task[k]
+
+    created_at = now_utc or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    manifest = bundle_mod.build_manifest(
+        artifacts=artifacts,
+        provenance=provenance,
+        producer={"policy_layer": POLICY_VERSION, "tools": producer_tools or SCANNER_VERSIONS},
+        created_at=created_at,
+    )
+    manifest_bytes = bundle_mod.canonical_json(manifest)
+    signature = bundle_mod.sign_manifest(manifest_bytes, sign_cmd=sign_cmd)
+    bundle_mod.write_bundle(out_dir, artifacts, manifest, signature)
+    _log(f"bundle -> {out_dir}  (seal={signature['alg']})")
+
+    tar_path = None
+    if tar:
+        tar_path = out_dir.rstrip("/") + ".tgz"
+        base = os.path.basename(out_dir.rstrip("/")) or "bundle"
+        with tarfile.open(tar_path, "w:gz") as tf:
+            tf.add(out_dir, arcname=base)
+        _log(f"archive -> {tar_path}")
+
+    return {
+        "task_id": tid,
+        "bundle_dir": out_dir,
+        "tar_path": tar_path,
+        "signature_alg": signature["alg"],
+        "manifest_sha256": signature["manifest_sha256"],
+        "artifacts": [e["path"] for e in manifest["artifacts"]],
+    }
 
 
 def load_workflow(path: str) -> dict:
