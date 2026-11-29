@@ -52,6 +52,8 @@ one-time setup token to your clipboard and opens `/setup`, or opens `/login` —
 setup and logging back in need no terminal. `./artex.command --stop` brings the stack down;
 `--no-build` skips the image rebuild. It targets the Docker Compose deployment; the manual
 steps below do the same thing by hand (and `start.sh` covers the prebuilt-binary path).
+Prefer a named app icon? Run `scripts/make-onyx-app.sh` to build **ONYX.app** — a
+double-clickable launcher with its own icon — onto your Desktop (it opens `artex.command`).
 
 ```bash
 git clone https://github.com/BaaRai/ARTEX.git
