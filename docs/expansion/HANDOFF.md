@@ -1,0 +1,250 @@
+# ARTEX Expansion — Running Handoff
+
+**Purpose.** This is the single document a new agent (or a returning one) reads to pick
+up the ARTEX expansion work from the beginning. It explains what ARTEX is, the standing
+rules that govern every change, everything that has been built so far and why, the exact
+current state, and what is queued next. It is **append-only history plus a live "current
+state" head**: update it with *every* change (see [How to maintain this doc](#how-to-maintain-this-doc)).
+
+**Last updated:** 2026-12-01
+**Branch:** `expansion/phase0-baseline`
+**Fork remote (push target):** `fork` → `github.com/Herinerku/ARTEX` (upstream `BaaRai/ARTEX` is read-only)
+**Head commit at last update:** this doc's own commit (branch HEAD; see `git log`). `465faa8` is the last pushed *code* commit — this docs commit is not yet pushed.
+
+---
+
+## 1. What ARTEX is (the 5-minute orientation)
+
+ARTEX is a **self-hosted, LLM-driven autonomous penetration-testing engine** — one Go
+binary with an embedded Next.js UI, backed by PostgreSQL. It is *not* a chat wrapper
+around scanners. Its defining architecture:
+
+- **Closed exploration loop.** `goals` role decomposes a goal → `planner` emits intents →
+  `worker`s each execute one intent → results write back into two graphs → a graph change
+  wakes the planner → repeat until `prove_goal` closes the task.
+- **Two linked graphs.** A shared **asset graph** (domains/IPs/services/endpoints — *what
+  exists*) and a per-task **exploration graph** (goal/intent/fact/finding/hint nodes with
+  lineage — *what was tried and why*). Anchors tie findings to the assets that justify them.
+- **Evidence, not chat logs.** A recording MITM proxy (`traffic/`) and a browser extension
+  capture real request/response pairs; a finding carries the exact traffic that proves it.
+- **Autonomy with brakes.** Scope rules, argv-prefix allow/deny, human-in-the-loop
+  approvals, token/turn budgets, a per-host noise governor, prompt-injection framing on
+  tool output.
+
+**The expansion goal:** use ARTEX to test the user's own apps before they ship to
+customers, then broaden its capabilities per the expansion blueprint — *adding capabilities
+onto an existing policy/evidence spine, not rebuilding that spine.*
+
+### How a capability is actually added (critical — read before building anything)
+
+Workers do **not** get one structured tool per scanner. The executable surface is tiny:
+`bash` (runs real CLIs inside the container), `http_request`/`web_fetch` (through the
+recording proxy + egress governor), and a Playwright MCP browser. The "domain tools"
+(`agent/toolcatalog.go`, `agent/tools.go`) are the structured write-back/read API into the
+graphs, not scanners. So the four real ways to add a capability are:
+
+1. **Add a CLI tool to the runtime image** (`Dockerfile`) — pinned version + pinned
+   SHA-256 per arch — so workers invoke it through `bash`.
+2. **Write a skill** (`skills/<name>/SKILL.md`) — front-matter (`name`, `description`) +
+   Markdown playbook that teaches *when/how* to use a capability, with boundaries.
+3. **Add a domain tool** — a Go `ToolSet` method seeded via `BuiltinToolSeeds()`, bindable
+   per agent. Only for new *structured graph operations*, never for wrapping a scanner.
+4. **Add an MCP server** (`mcphttp/`) for a structured external integration.
+
+A **fifth, deterministic** path was established during the expansion for scanner output —
+see [Path-1 scan-ingest](#path-1-the-deterministic-scan-ingest-pattern).
+
+Full verified baseline inventory: [`PHASE0_BASELINE.md`](PHASE0_BASELINE.md).
+
+---
+
+## 2. Standing rules that govern every change
+
+These are non-negotiable and apply to all work unless the user says otherwise.
+
+### Capability boundary
+- Every proposed capability is ruled against [`CAPABILITIES-BOUNDARY.md`](../../CAPABILITIES-BOUNDARY.md).
+  The governing principle: a capability belongs in ARTEX only while bound to the controls
+  that keep offensive work **authorized, scoped, consentful, contained, overseen, and
+  accountable**. Advanced capability is encouraged; removing the spine that binds it is not.
+- **"Check this" convention** (user shorthand): when the user says "check this" about a
+  proposed capability, rule it against `CAPABILITIES-BOUNDARY.md` and answer **verdict
+  first** — `in-scope` / `gray-zone` / `refused` — then name the section it maps to.
+- **Permanently removed / out of scope:** *Chameleon* (residential-proxy consumer-identity
+  spoofing to defeat third-party fraud/bot/WAF controls) and *general untraceability* goals
+  (concealing from observers, self-healing toward operator unattributability). These conflict
+  with the accountable/overseen pillars and must never reappear in the type system.
+
+### Git / remote / attribution
+- **Commit and push ONLY when the user explicitly asks.** Never on your own initiative.
+- Push to the **`fork`** remote (`Herinerku/ARTEX`). Upstream `BaaRai/ARTEX` is read-only.
+- **Commit messages end with:** `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`
+- **PR descriptions end with:** `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
+  (there are no open PRs for this work yet; everything lives on the branch.)
+
+### Scanner / data-ingest discipline (untrusted-data hygiene)
+- Only a **validated id** and the **severity enum** may reach a summary or notable item.
+- Every **target-shaped free-text field** stays inside one Go-quoted, inert `fact` detail —
+  it never flows into model-facing summaries.
+- **Secret values are never ingested** — ingest structs deliberately omit secret/code/line
+  fields (e.g. Trivy `Match`/`Code`, Gitleaks `Secret`/`Match`, Semgrep matched `lines`).
+
+### Operational constraints carried through the expansion
+- Cloud credentials for posture scans are **per-scan, read-only, and never logged or ingested**.
+- TLS-layer tools (testssl.sh, SSLyze) connect **directly**, not through the re-signing
+  recording proxy (routing them through it would analyse the proxy's TLS, not the target's),
+  and therefore also bypass the egress/Veil chain — a disclosed OPSEC caveat, not a bug.
+- **Veil conceals the operator's origin IP from the target only.** It never routes around or
+  weakens the scope gate, recording/evidence, or operator-side audit. It plugs in as a
+  `socks5://` upstream at the `global_proxy`/recording-proxy egress position (instance-wide,
+  not per-task). Per-task egress was deliberately **not** pursued (it enlarges the operator's
+  correlation/leak surface and fights per-engagement authorization).
+
+### Build / test environment (host has no Go toolchain)
+- Host is **arm64 macOS on colima/Docker**; there is no local Go. Run Go build/vet/test
+  inside a container:
+  ```bash
+  docker run --rm -v "$PWD":/src -w /src golang:1.26.11-bookworm go test ./veil/ ./agent/ ./server/
+  ```
+- `gofmt -l <files>` must be clean before committing; fix with `gofmt -w`.
+- Validate Dockerfile changes with `docker build --check` (and a real build for new install
+  lines when feasible).
+- **colima skills gotcha:** skills are baked into the image but a named volume is mounted
+  over `/app/skills` and only initialises from the image when empty. After adding/changing a
+  shipped skill: `docker compose rm -sf artex && docker volume rm artex_artex-skills &&
+  docker compose up -d artex` (data/keys volumes untouched; isolation self-test still passes).
+
+---
+
+## 3. The expansion so far (chronological, mapped to commits)
+
+Baseline was `v0.7.0-316-ge5c7bfc`. Everything below is expansion work on
+`expansion/phase0-baseline`. Phase docs live in `docs/expansion/`.
+
+### Phase 0 — Baseline + operational modes (foundation)
+- `ddd221f` **Expansion baseline (Phase 0) + operational-modes policy layer (Phase 1).**
+  Reproducible, source-verified inventory of what ARTEX actually is → [`PHASE0_BASELINE.md`](PHASE0_BASELINE.md).
+  Operational modes/workflow policy layer → [`PHASE1_MODES_AND_WORKFLOW.md`](PHASE1_MODES_AND_WORKFLOW.md).
+- `ceb0989` mirror the server goal gate in the modes CLI.
+
+### Phase 1 — White-box / pre-release scanner track
+Adds the white-box, pre-deployment side (source, deps, images, IaC) ARTEX lacked.
+Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
+- `fe974cf` **Trivy + Gitleaks** (SCA/CVE/IaC/SBOM; committed secrets) + skills.
+- `653fe8d` **Semgrep** SAST with a baked offline rule set (`$SEMGREP_RULES`, commit-pinned).
+- `d484bc9` **Deterministic scan-ingest readers** for Trivy/Gitleaks/Semgrep — the Path-1
+  pattern (see below).
+- `562f507` then `6929d63` **revert** — an attempt to drive whitebox scanners from the `pr`
+  stage by naming a source repo URL in the goal was reverted: ARTEX's seeder treats any URL
+  in a goal as a **target**, so it mis-seeded github.com. Lesson baked into the design.
+- `a2bfde3` **Source provisioning — the URL-free channel.** Read-only host mount
+  (`./source-in` → `/srv/artex-source:ro`) + staged-archive upload fallback, driven by
+  `source-audit` mode (zero-egress, `[targetless]`). See the memory note *ARTEX source
+  provisioning*.
+- `5e20bad` **OWASP ZAP** (active DAST, `WITH_ZAP=1`) + **Prowler/ScoutSuite** cloud posture.
+- `d0de502` **cloud-audit mode** — read-only AWS posture scans (per-scan read-only creds).
+- `7be1447` **testssl.sh** — TLS/SSL config + known TLS CVEs (default-on; connects directly).
+- `465faa8` **SSLyze** — second, faster TLS engine with structured cert-chain detail
+  (default-on; Path-1 `sslyze-json` reader + skill + test). The TLS slice is now double-covered.
+
+### Phase 2 — Evidence bundle
+- `828a995` **Signed, tamper-evident evidence bundle** over a completed run. HMAC default
+  (symmetric) + asymmetric opt-in, offline verify. See memory note *ARTEX evidence bundle*.
+  Doc: [`PHASE2_EVIDENCE_BUNDLE.md`](PHASE2_EVIDENCE_BUNDLE.md).
+
+### Launcher
+- `a29c462` one-click macOS desktop launcher for the Docker deployment; `6e1213c`
+  reproducible `ONYX.app` builder with committed icon art. Shipped as `artex.command`.
+  (Apple passkey login was explored and **deferred** — WebAuthn/TLS/CLI-token constraints.)
+  See memory note *ARTEX launcher and auth*.
+
+### Phase 3 — Veil (engagement-scoped operator egress anonymity)
+Full doc: [`PHASE3_VEIL.md`](PHASE3_VEIL.md). New Go package `veil/`.
+- `1d87902` **Ghost** — engagement-scoped operator egress anonymity via a single Tor hop
+  (`WITH_VEIL=1`). Conceals origin IP from the target only; sits downstream of scope +
+  recording and cannot bypass them.
+- `bf5b77c` **Anchor** — control-plane onion for private operator access to the ARTEX UI.
+- `59b7e55` **Phantom** — `{Tor, Nym}` chain: agent → Tor (entry) → Tor dials through the
+  Nym mixnet client → Nym Exit Gateway → Tor guard → Tor exit → target. **Target still sees
+  a Tor exit IP** (same as Ghost); the gain is operator-side (observer sees only the mixnet,
+  the guard sees a Nym gateway, mixnet timing resists correlation). Requires `WITH_VEIL=1`
+  **and** `WITH_NYM=1`; `nym-socks5-client` has no arm64 release binary, so it is **built
+  from source** behind a conditional Rust builder stage (pinned tag
+  `nym-binaries-v2026.23-jakarta`, commit `5656a4ada84526d18c7e2a129ecba4226ac2de07`). Default
+  builds pull no Rust.
+
+---
+
+## 4. Key patterns & where things live
+
+### Path-1: the deterministic scan-ingest pattern
+Turns a scanner's JSON into graph facts **without LLM transcription**:
+- Readers live in `agent/scan_ingest.go` (one `readXxxJSON(r, s)` + `addXxx` per format).
+- Registered in the `scanReaders` map in `agent/scan_ingest_tool.go` (also add to the Schema
+  enum, the error message, and the description line; `gofmt -w` after — the map realigns).
+- Tests + fixtures in `agent/scan_ingest_test.go` (`parseScan` / `checkScanFacts` helpers).
+- Each result becomes an `"unverified"` `tool_output` **fact**, like a nuclei match, until a
+  planner promotes it to a finding. Untrusted-data discipline (§2) applies in full.
+- The matching **skill** (`skills/<name>-scan/SKILL.md`) teaches run → `ingest_scan_output
+  format=<fmt> path=<file>` → verify-before-report.
+
+### Veil chain model
+Ordered local SOCKS5 hops behind a `Hop` interface (`veil/`). The agent connects to the
+entry hop (`hops[0]`); each hop routes egress through the next; the terminal hop reaches the
+internet. Non-terminal hops implement `upstreamSetter.SetUpstreamSOCKS`. `chain.go` starts
+hops **terminal-first** so each listener exists before the hop in front dials it. Profiles:
+`off`, `ghost` (`{Tor}`), `phantom` (`{Tor, Nym}`). No `chameleon` profile exists in the
+type system — the boundary is enforced by types, not a runtime check.
+
+### Dockerfile conditional-stage pattern (for heavy optional deps)
+Global `ARG WITH_NYM=0` *before the first FROM* drives `FROM nymbuild-${WITH_NYM} AS
+nymbuild`; `nymbuild-1` is the heavy Rust builder, `nymbuild-0` is a no-op placeholder based
+on the already-built `build` stage. Same idea as `WITH_ZAP` / `WITH_CLOUD` / `WITH_VEIL`.
+
+---
+
+## 5. Current state & what's next
+
+**Done and pushed to `fork/expansion/phase0-baseline`:** everything through `465faa8`. The
+user's most recent ordered plan was: (1) Phantom ✅, (2) SSLyze ✅, (3) CVE/KEV/EPSS index.
+
+**Next up — Item 3: CVE/KEV/EPSS intelligence index (NOT STARTED).**
+Turn the CVEs the scanners already emit (nuclei, trivy, testssl, sslyze) into *prioritized*
+facts by cross-referencing **CISA KEV** (known-exploited) and **EPSS** (exploit probability).
+This is the biggest signal-quality lever — "here are the 6 that matter," not "here are 200
+findings." Open design questions to settle **before** coding:
+- **Offline-data strategy.** KEV/EPSS are external feeds, but this platform leans air-gapped
+  (cf. the nuclei-templates / semgrep-rules bake and Trivy's pre-seed path). Likely a
+  baked/pre-seeded snapshot refreshed out-of-band, not a live fetch at scan time.
+- **Where enrichment hooks in.** Enrich at ingest (fact detail) vs. at planner promotion
+  (finding) vs. a new structured lookup — and whether it maps to the existing `knowledge`/
+  `enrich` packages (`enrich/`, `knowledge/` exist at repo root — inspect before designing).
+
+No open decision is blocking; the user chose to push, and item 3 awaits their go-ahead.
+
+---
+
+## 6. How to maintain this doc
+
+**Append to this document with every change** — it is the running handoff.
+
+1. Update the **head block** at the top: *Last updated*, *Head commit at last update*, and
+   branch/push state if they changed.
+2. Add a dated entry to the [Change log](#7-change-log) below: what changed, why, the commit
+   hash (once committed), and any new rule/pattern/decision a future agent must know.
+3. If the change introduces or retires a standing rule, pattern, or boundary decision, also
+   edit the relevant section (§2/§4) so the body stays authoritative — the change log is
+   history, the body is current truth.
+4. Keep entries factual and verifiable against the repo (commit hashes, file paths, flags).
+   Do not record secrets or target-identifying data here.
+
+---
+
+## 7. Change log
+
+- **2026-11-30** — Created this handoff document (`docs/expansion/HANDOFF.md`). Captures the
+  project from baseline (`v0.7.0-316-ge5c7bfc`) through `465faa8`. No code change. At this
+  point Phantom (`59b7e55`) and SSLyze (`465faa8`) were committed and pushed to
+  `fork/expansion/phase0-baseline`; item 3 (CVE/KEV/EPSS index) is queued and not started.
+- **2026-12-01** — Committed the handoff doc to the branch (docs-only commit at branch HEAD,
+  not yet pushed). No code or behavior change.
