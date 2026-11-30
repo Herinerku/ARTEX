@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -829,4 +830,423 @@ func (s *scanIngest) addSemgrep(res semgrepResult) {
 		map[string]any{"message": res.Extra.Message, "path": res.Path,
 			"start_line": res.Start.Line, "end_line": res.End.Line,
 			"cwe": res.Extra.Metadata.CWE, "owasp": res.Extra.Metadata.OWASP})
+}
+
+// ---- OWASP ZAP traditional-json report ----
+//
+// ZAP is active DAST against a RUNNING app, so — like nuclei / httpx — it yields
+// the scanned site as a service asset plus one tool_output fact per alert. An alert
+// is an unverified scanner result, never a finding: the planner verifies it (re-issue
+// the request through the normal tools to bind evidence) before it becomes one. The
+// same untrusted-data rule as the other readers applies: only the validated plugin id
+// and the severity enum reach a summary or a notable item; every target-shaped field
+// (alert name, description, instance uri/param/attack/evidence) stays inside the one
+// Go-quoted fact detail.
+
+// zapInstanceCap bounds the per-alert instances kept in a fact detail, so a
+// high-count alert cannot bloat the graph.
+const zapInstanceCap = 10
+
+type zapInstance struct {
+	URI       string `json:"uri"`
+	Method    string `json:"method"`
+	Param     string `json:"param"`
+	Attack    string `json:"attack"`
+	Evidence  string `json:"evidence"`
+	OtherInfo string `json:"otherinfo"`
+}
+
+type zapAlert struct {
+	PluginID   string        `json:"pluginid"`
+	AlertRef   string        `json:"alertRef"`
+	Alert      string        `json:"alert"`
+	Name       string        `json:"name"`
+	RiskCode   string        `json:"riskcode"`
+	Confidence string        `json:"confidence"`
+	RiskDesc   string        `json:"riskdesc"`
+	Desc       string        `json:"desc"`
+	Solution   string        `json:"solution"`
+	Reference  string        `json:"reference"`
+	CWEID      string        `json:"cweid"`
+	WASCID     string        `json:"wascid"`
+	Count      string        `json:"count"`
+	Instances  []zapInstance `json:"instances"`
+}
+
+type zapSite struct {
+	Name   string     `json:"@name"`
+	Host   string     `json:"@host"`
+	Port   string     `json:"@port"`
+	SSL    string     `json:"@ssl"`
+	Alerts []zapAlert `json:"alerts"`
+}
+
+// zapRisk maps ZAP's numeric riskcode (0 Info .. 3 High) to the shared severity enum.
+func zapRisk(code string) string {
+	switch strings.TrimSpace(code) {
+	case "3":
+		return "high"
+	case "2":
+		return "medium"
+	case "1":
+		return "low"
+	case "0":
+		return "info"
+	}
+	return "unknown"
+}
+
+// readZapJSON walks the top-level object's site[] (ZAP traditional-json report)
+// and records the scanned site as a service asset plus one tool_output fact per
+// alert. A file cut short keeps the records read before the cut.
+func readZapJSON(r io.Reader, s *scanIngest) error {
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return errors.New("not a JSON object")
+	}
+	err := func() error {
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if key != "site" {
+				var skip json.RawMessage
+				if err := dec.Decode(&skip); err != nil {
+					return err
+				}
+				continue
+			}
+			if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+				return errors.New("site is not an array")
+			}
+			for dec.More() {
+				var site zapSite
+				if err := dec.Decode(&site); err != nil {
+					return err
+				}
+				s.addZapSite(site)
+			}
+			if _, err := dec.Token(); err != nil { // ']'
+				return err
+			}
+		}
+		_, err := dec.Token() // '}'
+		return err
+	}()
+	if err != nil {
+		s.Truncated = true
+	}
+	return nil
+}
+
+func (s *scanIngest) addZapSite(site zapSite) {
+	// The scanned site becomes a service asset when its @name is a valid http(s)
+	// URL; either way its host anchors the per-alert facts.
+	host := ""
+	if u, h := scanURL(site.Name); u != "" {
+		host = h
+		if !s.full() {
+			s.urls[u] = true
+			s.Assets = append(s.Assets, assetInputItem{Type: "service", URL: u})
+		}
+	}
+	if host == "" {
+		host = scanHost(site.Host)
+	}
+	if host != "" {
+		s.hosts[host] = true
+	}
+	for _, a := range site.Alerts {
+		if s.full() {
+			return
+		}
+		id := scanID(a.PluginID)
+		if id == "" {
+			s.Skipped++
+			continue
+		}
+		s.Events++
+		sev := zapRisk(a.RiskCode)
+		where := host
+		if where == "" {
+			where = "the scanned site"
+		}
+		s.note("results", id+" ("+sev+")")
+		insts := a.Instances
+		if len(insts) > zapInstanceCap {
+			insts = insts[:zapInstanceCap]
+		}
+		clean := make([]map[string]any, 0, len(insts))
+		for _, in := range insts {
+			clean = append(clean, map[string]any{
+				"uri": stripUserinfo(in.URI), "method": in.Method, "param": in.Param,
+				"attack": in.Attack, "evidence": in.Evidence, "otherinfo": in.OtherInfo,
+			})
+		}
+		s.fact(fmt.Sprintf("zap: alert %s (severity %s) on %s; unverified DAST result", id, sev, where),
+			map[string]any{"name": a.Name, "alert": a.Alert, "risk_desc": a.RiskDesc,
+				"confidence": a.Confidence, "desc": a.Desc, "solution": a.Solution,
+				"reference": a.Reference, "cweid": a.CWEID, "wascid": a.WASCID,
+				"alert_ref": a.AlertRef, "count": a.Count, "instances": clean})
+	}
+}
+
+// ---- cloud posture scanners: prowler -f json (OCSF), scoutsuite JS results ----
+//
+// These scan a cloud ACCOUNT's configuration, not a host or URL, so (like the
+// source scanners) they yield tool_output facts only — no host/url/ip asset, since
+// a cloud resource is not one of the asset-graph's six kinds. Each fact is an
+// unverified cloud-posture result, not a finding, until the planner promotes it.
+// The same untrusted-data rule applies: only the validated check id and the
+// severity enum reach a summary or a notable item; every other field (title,
+// description, rationale, resource ids, account id, remediation) stays inside the
+// one Go-quoted fact detail. Cloud credentials are never part of a scanner's output
+// and never reach a fact.
+
+// scanResourceCap bounds the per-finding resources/items kept in a fact detail.
+const scanResourceCap = 20
+
+// ---- prowler -f json (OCSF Detection Finding) ----
+
+type prowlerResource struct {
+	Name   string `json:"name"`
+	UID    string `json:"uid"`
+	Type   string `json:"type"`
+	Region string `json:"region"`
+	Group  struct {
+		Name string `json:"name"`
+	} `json:"group"`
+}
+
+type prowlerFinding struct {
+	Message      string `json:"message"`
+	StatusCode   string `json:"status_code"`
+	StatusDetail string `json:"status_detail"`
+	Severity     string `json:"severity"`
+	SeverityID   int    `json:"severity_id"`
+	RiskDetails  string `json:"risk_details"`
+	FindingInfo  struct {
+		Title string `json:"title"`
+		Desc  string `json:"desc"`
+		UID   string `json:"uid"`
+	} `json:"finding_info"`
+	Metadata struct {
+		EventCode string `json:"event_code"`
+	} `json:"metadata"`
+	Resources []prowlerResource `json:"resources"`
+	Cloud     struct {
+		Provider string `json:"provider"`
+		Region   string `json:"region"`
+		Account  struct {
+			UID  string `json:"uid"`
+			Name string `json:"name"`
+		} `json:"account"`
+	} `json:"cloud"`
+	Remediation struct {
+		Desc       string   `json:"desc"`
+		References []string `json:"references"`
+	} `json:"remediation"`
+	Unmapped struct {
+		Compliance map[string][]string `json:"compliance"`
+	} `json:"unmapped"`
+}
+
+// prowlerSeverity maps OCSF severity_id (1 Informational .. 5 Critical, 6 Fatal) to
+// the shared enum, falling back to the severity caption when the id is unset.
+func prowlerSeverity(id int, caption string) string {
+	switch id {
+	case 5, 6:
+		return "critical"
+	case 4:
+		return "high"
+	case 3:
+		return "medium"
+	case 2:
+		return "low"
+	case 1:
+		return "info"
+	}
+	switch strings.ToLower(strings.TrimSpace(caption)) {
+	case "critical", "fatal":
+		return "critical"
+	case "high":
+		return "high"
+	case "medium":
+		return "medium"
+	case "low":
+		return "low"
+	case "informational", "info":
+		return "info"
+	}
+	return "unknown"
+}
+
+// readProwlerJSON decodes the top-level array of OCSF Detection Finding objects
+// (prowler ... -f json / the default .ocsf.json). A file cut short keeps the
+// records read before the cut.
+func readProwlerJSON(r io.Reader, s *scanIngest) error {
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return errors.New("not a JSON array")
+	}
+	for dec.More() {
+		var f prowlerFinding
+		if err := dec.Decode(&f); err != nil {
+			s.Truncated = true
+			return nil
+		}
+		s.addProwler(f)
+	}
+	return nil
+}
+
+func (s *scanIngest) addProwler(f prowlerFinding) {
+	if s.full() {
+		return
+	}
+	// A passing check is not an issue — record only failures and manual checks.
+	if strings.EqualFold(strings.TrimSpace(f.StatusCode), "PASS") {
+		return
+	}
+	id := scanID(f.Metadata.EventCode)
+	if id == "" {
+		s.Skipped++
+		return
+	}
+	s.Events++
+	sev := prowlerSeverity(f.SeverityID, f.Severity)
+	status := strings.ToUpper(strings.TrimSpace(f.StatusCode))
+	if status == "" {
+		status = "FAIL"
+	}
+	s.note("results", id+" ("+sev+")")
+	res := f.Resources
+	if len(res) > scanResourceCap {
+		res = res[:scanResourceCap]
+	}
+	cleanRes := make([]map[string]any, 0, len(res))
+	for _, r := range res {
+		cleanRes = append(cleanRes, map[string]any{"name": r.Name, "uid": r.UID,
+			"type": r.Type, "region": r.Region, "service": r.Group.Name})
+	}
+	s.fact(fmt.Sprintf("prowler: check %s (severity %s, %s); unverified cloud-posture result", id, sev, status),
+		map[string]any{"title": f.FindingInfo.Title, "desc": f.FindingInfo.Desc,
+			"status_detail": f.StatusDetail, "risk": f.RiskDetails,
+			"provider": f.Cloud.Provider, "account": f.Cloud.Account.UID, "region": f.Cloud.Region,
+			"resources": cleanRes, "remediation": f.Remediation.Desc,
+			"references": f.Remediation.References, "compliance": f.Unmapped.Compliance})
+}
+
+// ---- scoutsuite JS results (scoutsuite_results_*.js) ----
+
+type scoutFinding struct {
+	Description  string   `json:"description"`
+	Rationale    string   `json:"rationale"`
+	Level        string   `json:"level"`
+	FlaggedItems int      `json:"flagged_items"`
+	CheckedItems int      `json:"checked_items"`
+	Items        []string `json:"items"`
+	Remediation  string   `json:"remediation"`
+	References   []string `json:"references"`
+	Service      string   `json:"service"`
+}
+
+type scoutResults struct {
+	ProviderCode string `json:"provider_code"`
+	ProviderName string `json:"provider_name"`
+	AccountID    string `json:"account_id"`
+	Services     map[string]struct {
+		Findings map[string]scoutFinding `json:"findings"`
+	} `json:"services"`
+}
+
+// scoutLevel maps ScoutSuite's rule level (danger/warning) to the shared enum.
+func scoutLevel(level string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "danger":
+		return "high"
+	case "warning":
+		return "medium"
+	case "info", "informational":
+		return "low"
+	}
+	return "unknown"
+}
+
+// scoutWrapper is the JavaScript assignment the results file opens with; it is
+// stripped to leave valid JSON. A raw .json export has no wrapper and is parsed
+// unchanged.
+var scoutWrapper = []byte("scoutsuite_results =")
+
+// readScoutSuiteJSON strips the `scoutsuite_results =` wrapper and decodes the
+// results object, recording one tool_output fact per flagged finding
+// (services.<service>.findings.<name> with a non-empty items list). Services and
+// findings are walked in sorted order so a file always ingests the same way.
+func readScoutSuiteJSON(r io.Reader, s *scanIngest) error {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	raw = bytes.TrimSpace(raw)
+	raw = bytes.TrimSpace(bytes.TrimPrefix(raw, scoutWrapper))
+	if len(raw) == 0 || raw[0] != '{' {
+		return errors.New("not a ScoutSuite results object")
+	}
+	var d scoutResults
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return errors.New("not a ScoutSuite results object")
+	}
+	svcNames := make([]string, 0, len(d.Services))
+	for name := range d.Services {
+		svcNames = append(svcNames, name)
+	}
+	sort.Strings(svcNames)
+	for _, svc := range svcNames {
+		findings := d.Services[svc].Findings
+		fNames := make([]string, 0, len(findings))
+		for name := range findings {
+			fNames = append(fNames, name)
+		}
+		sort.Strings(fNames)
+		for _, fn := range fNames {
+			if s.full() {
+				return nil
+			}
+			s.addScout(d.ProviderCode, svc, fn, findings[fn])
+		}
+	}
+	return nil
+}
+
+func (s *scanIngest) addScout(providerCode, service, findingName string, f scoutFinding) {
+	// Only a flagged finding (resources actually matched the rule) is an issue.
+	if len(f.Items) == 0 && f.FlaggedItems == 0 {
+		return
+	}
+	id := scanID(providerCode + ":" + findingName)
+	if id == "" {
+		id = scanID(findingName)
+	}
+	if id == "" {
+		s.Skipped++
+		return
+	}
+	s.Events++
+	sev := scoutLevel(f.Level)
+	n := f.FlaggedItems
+	if n == 0 {
+		n = len(f.Items)
+	}
+	s.note("results", id+" ("+sev+")")
+	items := f.Items
+	if len(items) > scanResourceCap {
+		items = items[:scanResourceCap]
+	}
+	s.fact(fmt.Sprintf("scoutsuite: %s check %s (severity %s); %d flagged resource(s); unverified cloud-posture result",
+		strings.ToLower(strings.TrimSpace(providerCode)), id, sev, n),
+		map[string]any{"description": f.Description, "rationale": f.Rationale,
+			"service": service, "level": f.Level, "flagged_items": f.FlaggedItems,
+			"checked_items": f.CheckedItems, "items": items,
+			"remediation": f.Remediation, "references": f.References})
 }

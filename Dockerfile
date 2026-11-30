@@ -314,6 +314,66 @@ RUN set -eux; \
     semgrep scan --metrics=off --config "$SEMGREP_RULES/python" --severity ERROR -q /tmp/smoke.py >/dev/null; \
     rm -f /tmp/smoke.py
 
+# ------------------------------------------------------------- OWASP ZAP ---
+# Active DAST (dynamic analysis of a RUNNING app) — the live-testing counterpart
+# to the signature-based scanners. Optional and OFF by default: ZAP is a large
+# Java app (the full Linux distribution plus a headless JRE add ~700MB), and most
+# deployments do not need active DAST. Enable with `--build-arg WITH_ZAP=1`.
+#
+# The _Linux.tar.gz is the FULL distribution: it bakes the automation, network,
+# ascan, spider, pscan and reports add-ons, so the Automation Framework
+# (`zap.sh -cmd -autorun plan.yaml`) and the traditional-json report both work
+# offline, with no add-on fetch at runtime. The archive is pure Java and so
+# architecture-independent — one pinned SHA-256 covers amd64 and arm64; only the
+# JRE is arch-specific, and apt's default-jre-headless handles both. Pinned by
+# version + SHA-256 (the digest GitHub publishes for the asset), like every other
+# bundled tool.
+ARG WITH_ZAP=0
+ARG ZAP_VERSION=2.17.1
+ARG ZAP_SHA256=422ef5424c291a6ed7154894e83df3f4e6fbad511465c0ceaf0fc47b0eb24a58
+RUN if [ "${WITH_ZAP}" = "1" ]; then set -eux; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends default-jre-headless; \
+      rm -rf /var/lib/apt/lists/*; \
+      curl -fsSL "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" -o /tmp/zap.tgz; \
+      echo "${ZAP_SHA256}  /tmp/zap.tgz" | sha256sum -c -; \
+      mkdir -p /opt/zap; \
+      tar -xzf /tmp/zap.tgz -C /opt/zap --strip-components=1; \
+      rm -f /tmp/zap.tgz; \
+      ln -s /opt/zap/zap.sh /usr/local/bin/zap.sh; \
+      HOME=/tmp/zaphome zap.sh -cmd -silent -dir /tmp/zaphome -version; \
+      rm -rf /tmp/zaphome; \
+    else \
+      echo "ZAP not built (WITH_ZAP=${WITH_ZAP}); pass --build-arg WITH_ZAP=1 to include it"; \
+    fi
+
+# --------------------------------------------- cloud posture (Prowler / ScoutSuite) ---
+# Cloud-security-posture scanners — the pre-ship counterpart for an app's cloud
+# ACCOUNT, not its source or its running URL. Optional and OFF by default
+# (`--build-arg WITH_CLOUD=1`): they pull large cloud-provider SDKs and only apply
+# when the operator provides read-only credentials for an account they own. Each
+# installs into its own venv (the bbot / semgrep pattern) to isolate their big,
+# overlapping dependency trees from the image python and from each other. Pinned by
+# exact version; dependencies come from PyPI wheels (no toolchain needed).
+#
+# Credentials are NEVER baked in. A scan reads short-lived, read-only credentials the
+# operator supplies per task through the environment — the prowler-scan /
+# scoutsuite-scan skills set that discipline. Both tools are read-only on the account.
+ARG WITH_CLOUD=0
+ARG PROWLER_VERSION=5.53.0
+ARG SCOUTSUITE_VERSION=5.14.0
+RUN if [ "${WITH_CLOUD}" = "1" ]; then set -eux; \
+      python -m venv /opt/prowler; \
+      /opt/prowler/bin/pip install --no-cache-dir "prowler==${PROWLER_VERSION}"; \
+      ln -s /opt/prowler/bin/prowler /usr/local/bin/prowler; \
+      prowler --version; \
+      python -m venv /opt/scoutsuite; \
+      /opt/scoutsuite/bin/pip install --no-cache-dir "scoutsuite==${SCOUTSUITE_VERSION}"; \
+      ln -s /opt/scoutsuite/bin/scout /usr/local/bin/scout; \
+      scout --help >/dev/null; \
+    else \
+      echo "cloud posture scanners not built (WITH_CLOUD=${WITH_CLOUD}); pass --build-arg WITH_CLOUD=1 to include them"; \
+    fi
 
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
 # @playwright/mcp: the seeded browser MCP runs the playwright-mcp binary directly.
