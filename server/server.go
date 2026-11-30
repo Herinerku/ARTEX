@@ -3985,6 +3985,10 @@ func (s *Server) settingsPayload() map[string]any {
 		// chain state (profile, running, healthy) with no destination metadata.
 		"veil_profile": s.m.VeilProfile(),
 		"veil_status":  s.m.VeilStatus(),
+		// Anchor control-plane onion (off by default). anchor_status carries the
+		// published .onion address + health.
+		"anchor_onion":  s.m.AnchorOnionEnabled(),
+		"anchor_status": s.m.AnchorStatus(),
 	}
 }
 
@@ -4041,6 +4045,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		WebSearchProxy   *string `json:"web_search_proxy"`   // dedicated egress proxy (http/https/socks5); null = keep, "" = clear
 		GlobalProxy      *string `json:"global_proxy"`       // global egress proxy (http/https/socks5); null = keep, "" = clear (direct)
 		VeilProfile      *string `json:"veil_profile"`       // veil egress anonymity (off|ghost|phantom); null = keep
+		AnchorOnion      *bool   `json:"anchor_onion"`       // veil/anchor control-plane onion (true=on); null = keep
 		PythonInterp     *string `json:"python_interpreter"` // python interpreter path for the custom script tool
 		Workers          *int    `json:"workers"`            // number of concurrent worker agents (>0); applies to tasks started afterwards
 		// task concurrency cap: max simultaneously "running" tasks. Off = unlimited; on, new tasks beyond the cap queue and start automatically as slots free up.
@@ -4282,6 +4287,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// Precondition failures (capture off / tor missing / manual proxy set / an
 		// out-of-scope profile like chameleon) are client errors, not a 500.
 		if err := s.m.SetVeilProfile(*req.VeilProfile); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		changed = true
+	}
+	if req.AnchorOnion != nil {
+		// Precondition failures (tor missing / address unknown) are client errors.
+		if err := s.m.SetAnchorOnion(*req.AnchorOnion); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}

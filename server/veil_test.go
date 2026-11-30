@@ -40,3 +40,25 @@ func TestVeilOnNeverDirect(t *testing.T) {
 		}
 	}
 }
+
+// TestOnionTarget: the Anchor hidden service forwards to the ARTEX HTTP server over
+// loopback — a wildcard/empty listen host resolves to 127.0.0.1, never the raw host.
+func TestOnionTarget(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		err  bool
+	}{
+		{":8787", "127.0.0.1:8787", false},
+		{"0.0.0.0:8787", "127.0.0.1:8787", false},
+		{"127.0.0.1:8787", "127.0.0.1:8787", false},
+		{"[::]:8787", "127.0.0.1:8787", false},
+		{"bogus", "", true},
+	}
+	for _, c := range cases {
+		got, err := onionTarget(c.in)
+		if (err != nil) != c.err || got != c.want {
+			t.Fatalf("onionTarget(%q) = %q, %v; want %q, err=%v", c.in, got, err, c.want, c.err)
+		}
+	}
+}

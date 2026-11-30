@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -308,6 +309,14 @@ type Manager struct {
 	// veil/ and docs/expansion/PHASE3_VEIL.md.
 	veilProfile veil.ProfileName
 	veil        *veil.Manager
+	// Anchor (control-plane access hardening): an optional Tor hidden service that
+	// exposes the ARTEX UI at a .onion for private, resilient OPERATOR access to their
+	// own instance. Reuses the WITH_VEIL tor binary; httpAddr is the local HTTP server
+	// address the hidden service forwards to. Not covert C2 — no dead-drop channel, no
+	// untraceability goal. See veil.Onion and docs/expansion/PHASE3_VEIL.md.
+	httpAddr    string
+	anchorOnion bool
+	anchor      *veil.Onion
 }
 
 // Settings keys the UI toggles at runtime.
@@ -328,6 +337,9 @@ const (
 	// Non-off requires traffic capture + the tor binary (WITH_VEIL), and is mutually
 	// exclusive with a manual global_proxy. See SetVeilProfile.
 	settingVeilProfile = "veil_profile"
+	// settingAnchorOnion toggles the Veil/Anchor control-plane Tor hidden service
+	// (private .onion access to the ARTEX UI). Requires the tor binary (WITH_VEIL).
+	settingAnchorOnion = "anchor_onion"
 	settingWorkers     = "workers"
 	settingLLMRecord   = "llm_record"
 	// LLM failover (round-robin). Off by default — when on, an agent on the "globally
@@ -1127,9 +1139,119 @@ func (m *Manager) SetVeilProfile(name string) error {
 	return nil
 }
 
+// onionTarget turns the server's HTTP listen address into the loopback host:port a
+// Tor hidden service forwards to. An empty / wildcard host (":8787", "0.0.0.0:8787",
+// "[::]:8787") becomes 127.0.0.1:<port>, since tor reaches the server over loopback.
+func onionTarget(httpAddr string) (string, error) {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(httpAddr))
+	if err != nil {
+		return "", fmt.Errorf("http addr %q: %w", httpAddr, err)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+// SetHTTPAddr records the server's HTTP listen address and applies the stored Anchor
+// onion setting (the hidden service forwards to this address). Called once at startup
+// from main, after NewManager — the address is not known at construction time.
+func (m *Manager) SetHTTPAddr(addr string) {
+	m.mu.Lock()
+	m.httpAddr = strings.TrimSpace(addr)
+	m.anchorOnion = m.pg.GetBool(settingAnchorOnion, false)
+	m.mu.Unlock()
+	if err := m.applyAnchor(); err != nil {
+		log.Printf("[anchor] startup apply failed: %v", err)
+	}
+}
+
+// AnchorOnionEnabled reports whether the control-plane onion is enabled.
+func (m *Manager) AnchorOnionEnabled() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.anchorOnion
+}
+
+// AnchorStatus returns a snapshot of the hidden service (.onion, running, healthy).
+func (m *Manager) AnchorStatus() veil.OnionStatus {
+	m.mu.RLock()
+	a := m.anchor
+	m.mu.RUnlock()
+	if a == nil {
+		return veil.OnionStatus{}
+	}
+	return a.Status()
+}
+
+// SetAnchorOnion enables or disables the control-plane onion service. Enabling
+// requires the tor binary (WITH_VEIL build) and the known HTTP address; the hidden
+// service is brought up asynchronously (Tor bootstrap is slow).
+func (m *Manager) SetAnchorOnion(on bool) error {
+	if on {
+		if m.veil == nil || !m.veil.TorAvailable() {
+			return fmt.Errorf("the control-plane onion requires the tor binary; build the image with --build-arg WITH_VEIL=1")
+		}
+		m.mu.RLock()
+		noAddr := m.httpAddr == ""
+		m.mu.RUnlock()
+		if noAddr {
+			return fmt.Errorf("the server HTTP address is not known yet; try again after startup")
+		}
+	}
+	if err := m.pg.SetSetting(settingAnchorOnion, strconv.FormatBool(on)); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.anchorOnion = on
+	m.mu.Unlock()
+	return m.applyAnchor()
+}
+
+// applyAnchor brings the onion up or down to match m.anchorOnion.
+func (m *Manager) applyAnchor() error {
+	m.mu.Lock()
+	on, addr, cur := m.anchorOnion, m.httpAddr, m.anchor
+	m.mu.Unlock()
+	if !on {
+		if cur != nil {
+			cur.Close()
+			m.mu.Lock()
+			m.anchor = nil
+			m.mu.Unlock()
+		}
+		return nil
+	}
+	if cur != nil {
+		return nil // already running
+	}
+	if addr == "" {
+		return nil // deferred until SetHTTPAddr
+	}
+	target, err := onionTarget(addr)
+	if err != nil {
+		return err
+	}
+	o := veil.NewOnion("", filepath.Join(m.dir, "anchor"), target)
+	m.mu.Lock()
+	m.anchor = o
+	m.mu.Unlock()
+	go func() {
+		if err := o.Start(context.Background()); err != nil {
+			log.Printf("[anchor] onion failed to come up: %v", err)
+			return
+		}
+		log.Printf("[anchor] control-plane onion published: %s", o.Hostname())
+	}()
+	return nil
+}
+
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.anchor != nil {
+		m.anchor.Close()
+	}
 	if m.veil != nil {
 		m.veil.Close()
 	}

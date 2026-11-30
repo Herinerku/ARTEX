@@ -212,6 +212,9 @@ func run() int {
 		log.Fatalf("open stores: %v", err)
 	}
 	defer mgr.Close()
+	// Hand the HTTP listen address to the manager so the Anchor control-plane onion
+	// (when enabled) can forward to it. Applies the stored anchor setting at startup.
+	mgr.SetHTTPAddr(*addr)
 
 	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithTrustedProxies(trusted), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation))
 	// ReadTimeout bounds how long the request headers and body may take to arrive.
