@@ -198,6 +198,32 @@ RUN set -eux; \
     echo "baked semgrep rules: $count"; \
     test "$count" -gt 1000
 
+# ------------------------------------------------------------- testssl.sh ---
+# TLS/SSL configuration scanner (protocols, ciphers, cert, and known CVEs such as
+# Heartbleed/ROBOT/BEAST). A self-contained bash script that bundles its own
+# statically-linked openssl in bin/, so it needs no runtime network access and no
+# system openssl — the deterministic scan-ingest parser reads its flat --jsonfile
+# output (a JSON array of per-finding {id, ip, port, severity, finding, cve, cwe}).
+# It does need hexdump and ps at runtime: those come from bsdextrautils and procps,
+# added to the runtime stage's apt staples (xxd and dnsutils it also uses are already
+# there). Without them testssl aborts with "You need to install <tool>".
+# Default-on, like the recon staples: it is tiny and pure data/script, not a heavy
+# JVM/SDK the optional WITH_* blocks guard. The repo publishes NO tags (git/refs/tags
+# is empty) and 3.2 is a rolling branch, so it is pinned by commit and fetched by that
+# exact SHA, then the checkout is asserted — a moved branch cannot silently change the
+# baked scanner. Same shape as the semgrep-rules bake above.
+ARG TESTSSL_COMMIT=24efe86cebe7fd643d256acefc3ca49b45dbdfe8
+RUN set -eux; \
+    mkdir -p /opt/testssl.sh; cd /opt/testssl.sh; \
+    git init -q; \
+    git remote add origin https://github.com/drwetter/testssl.sh; \
+    git fetch -q --depth 1 origin "$TESTSSL_COMMIT"; \
+    git checkout -q FETCH_HEAD; \
+    got="$(git rev-parse HEAD)"; \
+    if [ "$got" != "$TESTSSL_COMMIT" ]; then echo "testssl.sh commit mismatch: want $TESTSSL_COMMIT got $got" >&2; exit 1; fi; \
+    rm -rf /opt/testssl.sh/.git; \
+    test -x /opt/testssl.sh/testssl.sh
+
 # ---------------------------------------------------------------- runtime ---
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 ARG TARGETARCH
@@ -208,6 +234,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       arp-scan arping fping iproute2 netdiscover net-tools nfs-common \
       python3-impacket python3-paramiko python3-scapy rpcbind sqlite3 xxd \
       hashcat hydra john ncrack openssh-client ssh-audit sshpass \
+      bsdextrautils procps \
     && rm -rf /var/lib/apt/lists/*
 # Python packages needed by agent-generated scripts
 RUN pip install --no-cache-dir --break-system-packages \
@@ -245,6 +272,7 @@ RUN set -eux; \
 # plus the baked nuclei template set (see the tools stage for why it is baked).
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=tools /opt/sqlmap /opt/sqlmap
+COPY --from=tools /opt/testssl.sh /opt/testssl.sh
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 COPY --from=tools /opt/semgrep-rules /opt/semgrep-rules
 # Read by nuclei in preference to $HOME/nuclei-templates, so root and the executor
@@ -266,8 +294,10 @@ ENV SEMGREP_RULES=/opt/semgrep-rules \
 # with the latest release inside the layer we are about to inspect.
 RUN set -eux; \
     ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
+    ln -s /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh; \
     nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
     ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
+    testssl.sh --version 2>&1 | grep -qi testssl; \
     templates="$(nuclei -tl -silent -duc | wc -l)"; \
     echo "nuclei templates visible at build time: $templates"; \
     test "$templates" -gt 10000

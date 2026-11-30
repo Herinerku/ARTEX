@@ -122,7 +122,21 @@ ARTEX_PASSWORD=... python3 scripts/policy/cli.py source-audit --source ./myapp -
 
 ## Roadmap for this track
 
-- **OWASP ZAP** (active DAST) — heavier (Java); likely a separate scanner worker
-  rather than the main image.
-- Optional, stack-specific: cloud-posture (Prowler/ScoutSuite), testssl.sh/SSLyze
-  for the TLS coverage gap the first recon run flagged.
+Shipped since this doc was written:
+
+- **OWASP ZAP** (active DAST) — in-image behind `--build-arg WITH_ZAP=1` (the Java
+  runtime is large, so it is off by default); format `zap-json`, skill `zap-scan`.
+- **Cloud posture** (Prowler / ScoutSuite) — in-image behind `--build-arg WITH_CLOUD=1`;
+  formats `prowler-json` / `scoutsuite-json`, skills `prowler-scan` / `scoutsuite-scan`,
+  read-only credentials per scan via `cloud-audit` mode.
+- **testssl.sh** (TLS/SSL configuration + known TLS CVEs) — closes the TLS coverage
+  gap the first recon run flagged. Default-on (a tiny bash script, commit-pinned and
+  SHA-fetched like the semgrep-rules bake); format `testssl-json`, skill `testssl-scan`.
+  It is a TLS-layer tool, so it connects directly (not through the re-signing recording
+  proxy) and its one `service` asset + per-weakness facts are evidenced by the handshake.
+
+Still open:
+
+- **SSLyze** — a faster, library-based TLS scanner; an easy follow-on to testssl.sh
+  (its JSON would get its own deterministic `sslyze-json` reader) when a second TLS
+  engine or machine-readable cert-chain detail is wanted.

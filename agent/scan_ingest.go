@@ -1250,3 +1250,134 @@ func (s *scanIngest) addScout(providerCode, service, findingName string, f scout
 			"checked_items": f.CheckedItems, "items": items,
 			"remediation": f.Remediation, "references": f.References})
 }
+
+// ---- testssl.sh --jsonfile (flat per-finding array) ----
+//
+// testssl.sh scans the TLS/SSL configuration of one host:port (protocols, ciphers,
+// certificate, and known CVEs such as Heartbleed/ROBOT/BEAST). Its flat --jsonfile is
+// a JSON array of self-contained finding objects; unlike ZAP it is per-host, so it is
+// decoded the same way as prowler (a top-level array). The scanned endpoint becomes a
+// service asset (https://host:port) and each weakness becomes one tool_output fact.
+// The same untrusted-data rule applies: only the validated finding id and the severity
+// enum reach a summary or notable item; the human finding text, CVE and CWE stay inside
+// the one Go-quoted fact detail. A TLS result is unverified until the planner promotes it.
+
+type testsslFinding struct {
+	ID       string `json:"id"`
+	IP       string `json:"ip"` // testssl writes "hostname/ip"
+	Port     string `json:"port"`
+	Severity string `json:"severity"`
+	Finding  string `json:"finding"`
+	CVE      string `json:"cve"`
+	CWE      string `json:"cwe"`
+}
+
+// testsslSeverity maps testssl's rating to the shared enum. OK / INFO / DEBUG are
+// states, not weaknesses, and WARN / FATAL are scan-engine conditions, not target
+// findings — all return "" so the record is skipped (and counted in skipped), keeping
+// the fact store to actual TLS weaknesses (LOW and above).
+func testsslSeverity(sev string) string {
+	switch strings.ToUpper(strings.TrimSpace(sev)) {
+	case "CRITICAL":
+		return "critical"
+	case "HIGH":
+		return "high"
+	case "MEDIUM":
+		return "medium"
+	case "LOW":
+		return "low"
+	}
+	return ""
+}
+
+// testsslHostIP splits testssl's "hostname/ip" ip field into a sanitized host and
+// IP. A bare value with no slash is treated as the host; if that host is itself a
+// literal IP it is returned as the ip.
+func testsslHostIP(raw string) (host, ip string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", ""
+	}
+	if i := strings.LastIndex(raw, "/"); i >= 0 {
+		host = scanHost(raw[:i])
+		ip = scanHost(raw[i+1:])
+	} else {
+		host = scanHost(raw)
+	}
+	if ip == "" && net.ParseIP(host) != nil {
+		host, ip = "", host
+	}
+	return host, ip
+}
+
+// readTestsslJSON decodes the top-level array of testssl.sh findings
+// (testssl.sh --jsonfile <file>). A file cut short keeps the records read before
+// the cut.
+func readTestsslJSON(r io.Reader, s *scanIngest) error {
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return errors.New("not a JSON array")
+	}
+	for dec.More() {
+		var f testsslFinding
+		if err := dec.Decode(&f); err != nil {
+			s.Truncated = true
+			return nil
+		}
+		s.addTestssl(f)
+	}
+	return nil
+}
+
+func (s *scanIngest) addTestssl(f testsslFinding) {
+	if s.full() {
+		return
+	}
+	sev := testsslSeverity(f.Severity)
+	if sev == "" { // OK / INFO / WARN / DEBUG / FATAL — not a TLS weakness
+		return
+	}
+	id := scanID(f.ID)
+	if id == "" {
+		s.Skipped++
+		return
+	}
+	host, ip := testsslHostIP(f.IP)
+	where := host
+	if where == "" {
+		where = ip
+	}
+	port := 0
+	if p, err := strconv.Atoi(strings.TrimSpace(f.Port)); err == nil && p > 0 && p <= 65535 {
+		port = p
+	}
+	if where != "" {
+		s.hosts[where] = true
+		// The scanned endpoint is a TLS (HTTPS) service; record it once as a service
+		// asset. The explicit port avoids an IPv6-literal bracket bug and dedupes
+		// cleanly across the many findings for one host:port.
+		if port != 0 && !s.full() {
+			u := "https://" + net.JoinHostPort(where, strconv.Itoa(port))
+			if !s.urls[u] {
+				s.urls[u] = true
+				item := assetInputItem{Type: "service", URL: u}
+				if ip != "" {
+					item.IP = ip
+				}
+				s.Assets = append(s.Assets, item)
+			}
+		}
+	}
+	s.Events++
+	target := "the scanned host"
+	if where != "" {
+		target = where
+		if port != 0 {
+			target = net.JoinHostPort(where, strconv.Itoa(port))
+		}
+	}
+	s.note("results", id+" ("+sev+")")
+	s.fact(fmt.Sprintf("testssl: %s (severity %s) on %s; unverified TLS result", id, sev, target),
+		map[string]any{"finding": f.Finding, "cve": f.CVE, "cwe": f.CWE,
+			"host": host, "ip": ip, "port": f.Port})
+}
