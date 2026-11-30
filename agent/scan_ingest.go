@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Autumn-27/artex/cveintel"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -41,10 +42,90 @@ type scanIngest struct {
 	Assets                                     []assetInputItem
 	Facts                                      []factItem
 	Notable                                    map[string][]string
+	// intel resolves a CVE id to its KEV/EPSS standing for ingest-time
+	// prioritization. Nil disables enrichment (e.g. in unit tests); the
+	// production ingest path sets it from the embedded cveintel snapshot.
+	intel cveIntel
+}
+
+// cveIntel is the slice of cveintel.Index the ingest needs; an interface so a
+// test can inject a stub and so the package dependency stays one-way.
+type cveIntel interface {
+	Lookup(cve string) (cveintel.Intel, bool)
 }
 
 func newScanIngest() *scanIngest {
 	return &scanIngest{hosts: map[string]bool{}, urls: map[string]bool{}, Notable: map[string][]string{}}
+}
+
+// prioritize thresholds: a CVE is raised into the "prioritized" notable list
+// when CISA lists it as known-exploited, or its EPSS score / percentile crosses
+// these. Severity (from the scanner) and priority (from KEV/EPSS) stay separate.
+const (
+	epssPriorityScore = 0.5  // >=50% chance of exploitation in 30 days
+	epssPriorityPct   = 0.95 // top 5% of all scored CVEs
+)
+
+// enrichCVEs annotates a fact's detail with KEV/EPSS intelligence for every CVE
+// id found in raw (which may hold one id or several, space/comma separated), and
+// raises known-exploited or high-EPSS CVEs into the "prioritized" notable list.
+// It is safe under the untrusted-data rule: it keys on the already-validated CVE
+// id and adds only our own trusted, embedded feed data — never target-shaped
+// text. A nil index (tests) or a non-CVE id is a no-op.
+func (s *scanIngest) enrichCVEs(raw string, detail map[string]any) {
+	if s.intel == nil || raw == "" || detail == nil {
+		return
+	}
+	var found map[string]cveintel.Intel
+	seen := map[string]bool{}
+	for _, tok := range strings.FieldsFunc(raw, func(r rune) bool { return r == ' ' || r == ',' || r == ';' }) {
+		id := cveintel.Normalize(tok)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		it, ok := s.intel.Lookup(id)
+		if !ok {
+			continue
+		}
+		if found == nil {
+			found = map[string]cveintel.Intel{}
+		}
+		found[id] = it
+		if prioritizedIntel(it) {
+			s.note("prioritized", priorityNote(id, it))
+		}
+	}
+	if found != nil {
+		detail["intel"] = found
+	}
+}
+
+// prioritizedIntel reports whether a CVE's intelligence warrants raising it above
+// the undifferentiated scanner output.
+func prioritizedIntel(it cveintel.Intel) bool {
+	return it.InKEV || (it.HasEPSS && (it.EPSS >= epssPriorityScore || it.EPSSPercentile >= epssPriorityPct))
+}
+
+// priorityNote builds the compact, inert notable line for a prioritized CVE from
+// typed fields only (the validated id plus our trusted KEV/EPSS data).
+func priorityNote(id string, it cveintel.Intel) string {
+	var b strings.Builder
+	b.WriteString(id)
+	if it.InKEV {
+		b.WriteString(" [KEV")
+		if it.KEVDateAdded != "" {
+			b.WriteString(" " + it.KEVDateAdded)
+		}
+		if it.KEVKnownRansomware {
+			b.WriteString(" ransomware")
+		}
+		b.WriteString("]")
+	}
+	if it.HasEPSS {
+		fmt.Fprintf(&b, " EPSS %.3f (p%.0f)", it.EPSS, it.EPSSPercentile*100)
+	}
+	return b.String()
 }
 
 func (s *scanIngest) note(kind, item string) {
@@ -365,9 +446,10 @@ func (s *scanIngest) addNuclei(line []byte) {
 		s.Assets = append(s.Assets, assetInputItem{Type: "subdomain", Domain: host})
 	}
 	s.note("results", tid+" ("+sev+") on "+host)
-	s.fact(fmt.Sprintf("nuclei: template %s (severity %s) matched on %s; unverified scanner result", tid, sev, host),
-		map[string]any{"name": r.Info.Name, "host": stripUserinfo(r.Host), "matched_at": stripUserinfo(r.MatchedAt),
-			"matcher_name": r.MatcherName, "extracted_results": r.Extracted})
+	detail := map[string]any{"name": r.Info.Name, "host": stripUserinfo(r.Host), "matched_at": stripUserinfo(r.MatchedAt),
+		"matcher_name": r.MatcherName, "extracted_results": r.Extracted}
+	s.enrichCVEs(tid, detail) // a nuclei template id is often the CVE id itself
+	s.fact(fmt.Sprintf("nuclei: template %s (severity %s) matched on %s; unverified scanner result", tid, sev, host), detail)
 }
 
 // ---- httpx -json ----
@@ -642,10 +724,11 @@ func (s *scanIngest) addTrivyResult(res trivyResult) {
 		s.Events++
 		sev := scanSeverity(v.Severity)
 		s.note("results", id+" ("+sev+")")
-		s.fact(fmt.Sprintf("trivy: dependency vulnerability %s (severity %s); unverified scanner result", id, sev),
-			map[string]any{"pkg": v.PkgName, "installed_version": v.InstalledVersion,
-				"fixed_version": v.FixedVersion, "title": v.Title,
-				"target": res.Target, "class": res.Class, "type": res.Type})
+		detail := map[string]any{"pkg": v.PkgName, "installed_version": v.InstalledVersion,
+			"fixed_version": v.FixedVersion, "title": v.Title,
+			"target": res.Target, "class": res.Class, "type": res.Type}
+		s.enrichCVEs(id, detail) // trivy VulnerabilityID is a CVE (or a non-CVE GHSA, ignored)
+		s.fact(fmt.Sprintf("trivy: dependency vulnerability %s (severity %s); unverified scanner result", id, sev), detail)
 	}
 	for _, m := range res.Misconfigurations {
 		if s.full() {
@@ -1377,9 +1460,10 @@ func (s *scanIngest) addTestssl(f testsslFinding) {
 		}
 	}
 	s.note("results", id+" ("+sev+")")
-	s.fact(fmt.Sprintf("testssl: %s (severity %s) on %s; unverified TLS result", id, sev, target),
-		map[string]any{"finding": f.Finding, "cve": f.CVE, "cwe": f.CWE,
-			"host": host, "ip": ip, "port": f.Port})
+	detail := map[string]any{"finding": f.Finding, "cve": f.CVE, "cwe": f.CWE,
+		"host": host, "ip": ip, "port": f.Port}
+	s.enrichCVEs(f.CVE, detail) // testssl names the CVE(s) for a weakness, when any
+	s.fact(fmt.Sprintf("testssl: %s (severity %s) on %s; unverified TLS result", id, sev, target), detail)
 }
 
 // ---- sslyze --json_out (structured per-server scan result) ----
@@ -1551,6 +1635,9 @@ func (s *scanIngest) addSslyze(srv sslyzeServer) {
 			detail = map[string]any{}
 		}
 		detail["host"], detail["ip"], detail["port"] = host, ip, port
+		if cve, ok := detail["cve"].(string); ok {
+			s.enrichCVEs(cve, detail) // the known-CVE weaknesses carry a "cve" key
+		}
 		s.note("results", id+" ("+sev+")")
 		s.fact(fmt.Sprintf("sslyze: %s (severity %s) on %s; unverified TLS result", id, sev, target), detail)
 	}

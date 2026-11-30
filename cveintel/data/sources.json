@@ -1,0 +1,27 @@
+{
+  "retrieved_at": "2026-11-30T23:09:17Z",
+  "sources": [
+    {
+      "source": "kev",
+      "title": "CISA Catalog of Known Exploited Vulnerabilities",
+      "license": "U.S. Government work / public domain (CISA)",
+      "license_url": "https://www.cisa.gov/sites/default/files/licenses/kev/license.txt",
+      "source_url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+      "catalog_version": "2026.11.30",
+      "entries": 1810,
+      "sha256": "96bd8fbd86386f91a4a8a0f318e2c8e93a2298fde6d7ba756f623b6acf69f724"
+    },
+    {
+      "source": "epss",
+      "title": "FIRST.org Exploit Prediction Scoring System (EPSS) \u2014 current scores",
+      "license": "Free to use with attribution to FIRST.org (EPSS)",
+      "license_url": "https://www.first.org/epss/user-guide",
+      "source_url": "https://epss.cyentia.com/epss_scores-current.csv.gz",
+      "model_version": "v2026.06.15",
+      "score_date": "2026-11-30T12:00:22Z",
+      "entries": 414463,
+      "sha256_csv": "84336d14946a4021823f5a0ce90146a68e31b77a1a6955297a5a25dd5b78af87",
+      "sha256_gz": "4f58a5c07332c41e4b932ad280d785514c88db2671ad3583b004e529ef0fd709"
+    }
+  ]
+}

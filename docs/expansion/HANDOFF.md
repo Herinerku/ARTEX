@@ -9,7 +9,7 @@ state" head**: update it with *every* change (see [How to maintain this doc](#ho
 **Last updated:** 2026-12-01
 **Branch:** `expansion/phase0-baseline`
 **Fork remote (push target):** `fork` → `github.com/Herinerku/ARTEX` (upstream `BaaRai/ARTEX` is read-only)
-**Head commit at last update:** this doc's own commit (branch HEAD; see `git log`). `465faa8` is the last pushed *code* commit — this docs commit is not yet pushed.
+**Head commit at last update:** branch HEAD is the CVE/KEV/EPSS commit (item 3; see `git log`). Last pushed to `fork`: `d9e460f` (this doc) — the item-3 commit is **committed but not yet pushed**; confirm with `git log fork/expansion/phase0-baseline..HEAD`.
 
 ---
 
@@ -146,6 +146,14 @@ Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
 - `7be1447` **testssl.sh** — TLS/SSL config + known TLS CVEs (default-on; connects directly).
 - `465faa8` **SSLyze** — second, faster TLS engine with structured cert-chain detail
   (default-on; Path-1 `sslyze-json` reader + skill + test). The TLS slice is now double-covered.
+- **CVE/KEV/EPSS intelligence index** *(branch HEAD; not yet pushed)* — new package
+  `cveintel/` (CISA KEV embedded JSON + FIRST EPSS embedded gzip snapshot; refresh via
+  `scripts/cveintel/build.py`). At ingest, every scanner fact carrying a CVE id (nuclei,
+  trivy, testssl, sslyze) is annotated with its KEV/EPSS standing and the known-exploited /
+  high-EPSS ones are raised into `notable.prioritized`. New read-only `cve_intel` tool
+  (planner + workers). No Dockerfile change — the snapshot is `go:embed`-compiled in, so
+  it is offline by construction. Advisory only (prioritizes facts, never auto-promotes to a
+  finding). See [`../../cveintel/README.md`](../../cveintel/README.md).
 
 ### Phase 2 — Evidence bundle
 - `828a995` **Signed, tamper-evident evidence bundle** over a completed run. HMAC default
@@ -196,6 +204,24 @@ hops **terminal-first** so each listener exists before the hop in front dials it
 `off`, `ghost` (`{Tor}`), `phantom` (`{Tor, Nym}`). No `chameleon` profile exists in the
 type system — the boundary is enforced by types, not a runtime check.
 
+### CVE prioritization layer (`cveintel/`)
+Not a scanner — a signal-quality layer over them. `cveintel.Default()` loads an embedded,
+dated snapshot of CISA KEV (`data/kev.json`) and FIRST EPSS (`data/epss.csv.gz`, gzip);
+`Lookup(cve) → Intel{InKEV, KEVDateAdded, KEVKnownRansomware, HasEPSS, EPSS, EPSSPercentile}`.
+Deliberately **not** in `knowledge/` (that README bars daily feeds). Refresh the snapshot
+out-of-band with `scripts/cveintel/build.py` (fetches both feeds, rewrites the data +
+`sources.json`); the binary never fetches at runtime. Two consumers:
+- **Ingest (`agent/scan_ingest.go`)** — `scanIngest.enrichCVEs(raw, detail)` extracts CVE
+  ids from a fact, folds intel into the fact detail, and raises prioritized CVEs into
+  `Notable["prioritized"]`. Wired at the nuclei/trivy/testssl/sslyze call sites. The index
+  is injected via the `cveIntel` interface (nil in unit tests = no-op; set from
+  `cveintel.Default()` in `runScanIngest`). Priority thresholds: `InKEV || EPSS≥0.5 ||
+  percentile≥0.95`. Untrusted-data rule holds — it keys on the validated CVE id and adds
+  only our own trusted feed data.
+- **`cve_intel` tool (`agent/cve_intel_tool.go`)** — read-only, mirrors `knowledge_lookup`;
+  added to `PlannerTools` (`agent/tools.go`) and `WorkerTools` (`agent/tools_insert.go`).
+  These are Go-assembled built-in read tools, **not** DB-seeded — no `BuiltinToolSeeds` edit.
+
 ### Dockerfile conditional-stage pattern (for heavy optional deps)
 Global `ARG WITH_NYM=0` *before the first FROM* drives `FROM nymbuild-${WITH_NYM} AS
 nymbuild`; `nymbuild-1` is the heavy Rust builder, `nymbuild-0` is a no-op placeholder based
@@ -205,22 +231,25 @@ on the already-built `build` stage. Same idea as `WITH_ZAP` / `WITH_CLOUD` / `WI
 
 ## 5. Current state & what's next
 
-**Done and pushed to `fork/expansion/phase0-baseline`:** everything through `465faa8`. The
-user's most recent ordered plan was: (1) Phantom ✅, (2) SSLyze ✅, (3) CVE/KEV/EPSS index.
+**Pushed to `fork/expansion/phase0-baseline`:** everything through `d9e460f` (incl. Phantom,
+SSLyze, and this handoff doc). The user's ordered plan: (1) Phantom ✅, (2) SSLyze ✅,
+(3) CVE/KEV/EPSS index ✅ *(committed at branch HEAD; not yet pushed)*.
 
-**Next up — Item 3: CVE/KEV/EPSS intelligence index (NOT STARTED).**
-Turn the CVEs the scanners already emit (nuclei, trivy, testssl, sslyze) into *prioritized*
-facts by cross-referencing **CISA KEV** (known-exploited) and **EPSS** (exploit probability).
-This is the biggest signal-quality lever — "here are the 6 that matter," not "here are 200
-findings." Open design questions to settle **before** coding:
-- **Offline-data strategy.** KEV/EPSS are external feeds, but this platform leans air-gapped
-  (cf. the nuclei-templates / semgrep-rules bake and Trivy's pre-seed path). Likely a
-  baked/pre-seeded snapshot refreshed out-of-band, not a live fetch at scan time.
-- **Where enrichment hooks in.** Enrich at ingest (fact detail) vs. at planner promotion
-  (finding) vs. a new structured lookup — and whether it maps to the existing `knowledge`/
-  `enrich` packages (`enrich/`, `knowledge/` exist at repo root — inspect before designing).
+**Item 3 — CVE/KEV/EPSS intelligence index — DONE (committed at branch HEAD, not yet pushed).** Design chosen: embed a
+dated KEV+EPSS snapshot (user picked "embed compressed snapshot" over a pre-seeded file, so
+it is fully offline); enrich at **ingest** (fact detail + `notable.prioritized`) plus a
+read-only `cve_intel` tool. Verified in the `golang:1.26.11` container: full `go build ./...`
+clean, `go vet`/`gofmt` clean, `go test ./cveintel/` and the agent cveintel/ingest tests pass.
+Snapshot as committed: KEV `2026.11.30` (1,810 entries), EPSS model `v2026.06.15` scored
+`2026-11-30` (414,463 scores). Files: `cveintel/` (package, data, README, NOTICE, test),
+`scripts/cveintel/build.py`, edits to `agent/scan_ingest.go`, `agent/scan_ingest_tool.go`,
+`agent/tools.go`, `agent/tools_insert.go`, new `agent/cve_intel_tool.go` + two agent tests,
+and docs (`PHASE1_SCANNERS.md`, this file).
 
-No open decision is blocking; the user chose to push, and item 3 awaits their go-ahead.
+**Next:** commit + push item 3 when the user asks. No further scanner/track work is queued;
+the TLS slice is double-covered and scanner CVE output is now KEV/EPSS-prioritized. A natural
+future follow-on (not requested): surface the `prioritized` signal in the planner's triage
+prompt or as a finding-ranking input, and/or a CI step to refresh the snapshot.
 
 ---
 
@@ -248,3 +277,12 @@ No open decision is blocking; the user chose to push, and item 3 awaits their go
   `fork/expansion/phase0-baseline`; item 3 (CVE/KEV/EPSS index) is queued and not started.
 - **2026-12-01** — Committed the handoff doc to the branch (docs-only commit at branch HEAD,
   not yet pushed). No code or behavior change.
+- **2026-12-01** — Pushed `d9e460f` (handoff doc) to `fork/expansion/phase0-baseline`.
+- **2026-12-01** — Committed **item 3, the CVE/KEV/EPSS intelligence index** (branch HEAD,
+  not yet pushed). New `cveintel/` package embedding a dated CISA KEV + FIRST EPSS
+  snapshot (`scripts/cveintel/build.py` refreshes it); ingest-time CVE prioritization in
+  `agent/scan_ingest.go` (annotates fact detail + `notable.prioritized`) wired at the
+  nuclei/trivy/testssl/sslyze sites; read-only `cve_intel` tool added to planner + worker
+  tool sets. No Dockerfile change (snapshot is `go:embed`-compiled, offline by construction).
+  Verified in-container: full build, vet, gofmt, and the new tests all pass. See §4 (CVE
+  prioritization layer) and `cveintel/README.md`.

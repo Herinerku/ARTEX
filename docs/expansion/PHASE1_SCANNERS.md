@@ -144,8 +144,22 @@ Shipped since this doc was written:
   certificate chains — each a `service` asset + per-weakness facts, evidenced by the
   handshake. Like testssl.sh it connects directly (not through the recording proxy); run
   both and reconcile when you want the cross-check.
+- **CVE/KEV/EPSS intelligence index** — not a scanner but a signal-quality layer *over*
+  the scanners. The CVE ids the scanners already emit (nuclei template ids, trivy
+  `VulnerabilityID`, testssl/sslyze `cve`) are cross-referenced, at ingest time, against
+  a committed offline snapshot of **CISA KEV** (known-exploited) and **FIRST EPSS**
+  (exploit probability). Each CVE-bearing fact gets its KEV/EPSS standing folded into the
+  fact detail, and the known-exploited / high-EPSS CVEs are raised into a new
+  `notable.prioritized` list — turning "200 CVEs" into "the few that are actually
+  exploited." A read-only `cve_intel` tool (planner + workers) resolves one CVE on demand.
+  New package `cveintel/` (KEV embedded as JSON, EPSS as an embedded gzip snapshot),
+  refreshed out-of-band by `scripts/cveintel/build.py`; no Dockerfile change (the snapshot
+  is `go:embed`-compiled into the binary, so it is offline by construction). It is
+  advisory — it prioritizes facts, it never promotes one to a finding; verify before
+  reporting. See [`../../cveintel/README.md`](../../cveintel/README.md).
 
 Still open:
 
-- The TLS slice is now double-covered (testssl.sh + SSLyze). No further scanner is
-  queued for this track; new coverage is proposed as its own item when a gap appears.
+- The TLS slice is double-covered (testssl.sh + SSLyze) and scanner CVE output is now
+  prioritized by KEV/EPSS. No further scanner is queued for this track; new coverage is
+  proposed as its own item when a gap appears.

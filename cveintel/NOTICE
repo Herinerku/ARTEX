@@ -1,0 +1,23 @@
+CVE intelligence snapshot attribution
+
+The files under cveintel/data/ are generated from the sources below and are
+distributed under their own terms. They are not covered by the repository's
+AGPL-3.0 license. Exact retrieval date, feed versions, SHA-256 and counts are
+recorded in cveintel/data/sources.json.
+
+CISA Known Exploited Vulnerabilities (KEV) Catalog
+  A work of the U.S. Government, published by the Cybersecurity and
+  Infrastructure Security Agency (CISA). Free of U.S. copyright protection.
+  Changes: reduced to {id, date_added, ransomware} per CVE; prose fields dropped.
+  License: https://www.cisa.gov/sites/default/files/licenses/kev/license.txt
+  Source: https://www.cisa.gov/known-exploited-vulnerabilities-catalog
+
+FIRST.org Exploit Prediction Scoring System (EPSS)
+  Copyright © FIRST.org, Inc. EPSS scores are provided free of charge for use
+  with attribution to FIRST.org (EPSS). "See https://www.first.org/epss for the
+  source and methodology."
+  Changes: normalized to a `cve,epss,percentile` CSV and gzip'd; values unchanged.
+  Terms: https://www.first.org/epss/user-guide
+  Source: https://www.first.org/epss/
+
+The canonical data and full terms are at the URLs above.
