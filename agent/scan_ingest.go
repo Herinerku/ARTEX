@@ -1381,3 +1381,291 @@ func (s *scanIngest) addTestssl(f testsslFinding) {
 		map[string]any{"finding": f.Finding, "cve": f.CVE, "cwe": f.CWE,
 			"host": host, "ip": ip, "port": f.Port})
 }
+
+// ---- sslyze --json_out (structured per-server scan result) ----
+//
+// SSLyze scans the TLS/SSL configuration of one or more host:port endpoints and emits
+// a single JSON object (server_scan_results[]), NOT a flat finding list like testssl.
+// This reader applies deterministic rules to that structured result to derive the
+// weaknesses: insecure protocol versions still offered (SSLv2/3, TLS 1.0/1.1), weak or
+// anonymous cipher suites, known TLS CVEs (Heartbleed, CCS injection, ROBOT, CRIME,
+// insecure renegotiation), and untrusted / SHA-1 / mis-ordered certificate chains. Each
+// scanned endpoint becomes a service asset and each derived weakness one tool_output
+// fact. Untrusted-data rule as elsewhere: only the fixed weakness id and the severity
+// enum reach a summary or notable item; every target-shaped string (cipher names,
+// certificate validation errors, trust-store names) stays inside the one Go-quoted fact
+// detail. A TLS result is unverified until the planner promotes it.
+
+type sslyzeReport struct {
+	ServerScanResults []sslyzeServer `json:"server_scan_results"`
+}
+
+type sslyzeServer struct {
+	ServerLocation struct {
+		Hostname  string `json:"hostname"`
+		Port      int    `json:"port"`
+		IPAddress string `json:"ip_address"`
+	} `json:"server_location"`
+	ScanStatus string           `json:"scan_status"`
+	ScanResult sslyzeScanResult `json:"scan_result"`
+}
+
+// sslyzeCmd is the {status, result} wrapper SSLyze puts around every scan command; the
+// result is decoded per-command only when status is COMPLETED (others are NOT_SCHEDULED
+// or ERROR_* and carry no result to interpret).
+type sslyzeCmd struct {
+	Status string          `json:"status"`
+	Result json.RawMessage `json:"result"`
+}
+
+type sslyzeScanResult struct {
+	CertificateInfo sslyzeCmd `json:"certificate_info"`
+	SSL20           sslyzeCmd `json:"ssl_2_0_cipher_suites"`
+	SSL30           sslyzeCmd `json:"ssl_3_0_cipher_suites"`
+	TLS10           sslyzeCmd `json:"tls_1_0_cipher_suites"`
+	TLS11           sslyzeCmd `json:"tls_1_1_cipher_suites"`
+	TLS12           sslyzeCmd `json:"tls_1_2_cipher_suites"`
+	TLS13           sslyzeCmd `json:"tls_1_3_cipher_suites"`
+	Compression     sslyzeCmd `json:"tls_compression"`
+	CCSInjection    sslyzeCmd `json:"openssl_ccs_injection"`
+	Heartbleed      sslyzeCmd `json:"heartbleed"`
+	Robot           sslyzeCmd `json:"robot"`
+	Renegotiation   sslyzeCmd `json:"session_renegotiation"`
+}
+
+type sslyzeCipherResult struct {
+	IsSupported bool `json:"is_tls_version_supported"`
+	Accepted    []struct {
+		CipherSuite struct {
+			Name        string `json:"name"`
+			OpenSSLName string `json:"openssl_name"`
+			IsAnonymous bool   `json:"is_anonymous"`
+		} `json:"cipher_suite"`
+	} `json:"accepted_cipher_suites"`
+}
+
+type sslyzeCertResult struct {
+	Deployments []struct {
+		ChainHasValidOrder bool `json:"received_chain_has_valid_order"`
+		VerifiedHasSHA1    bool `json:"verified_chain_has_sha1_signature"`
+		PathValidation     []struct {
+			TrustStore struct {
+				Name string `json:"name"`
+			} `json:"trust_store"`
+			ValidationError *string `json:"validation_error"`
+			Successful      bool    `json:"was_validation_successful"`
+		} `json:"path_validation_results"`
+	} `json:"certificate_deployments"`
+}
+
+// sslyzeDone reports whether a scan command completed and decodes its result into v.
+func sslyzeDone(cmd sslyzeCmd, v any) bool {
+	if cmd.Status != "COMPLETED" || len(cmd.Result) == 0 {
+		return false
+	}
+	return json.Unmarshal(cmd.Result, v) == nil
+}
+
+// sslyzeWeakCipher reports whether a cipher-suite name denotes a broken or
+// export/legacy-weak algorithm (NULL, EXPORT, RC4/RC2, single/triple DES, IDEA, MD5).
+// Anonymous key exchange is handled separately (is_anonymous). Pure for testability.
+func sslyzeWeakCipher(name string) bool {
+	n := strings.ToUpper(name)
+	for _, bad := range []string{"NULL", "EXPORT", "EXP-", "RC4", "RC2", "_DES_", "DES-CBC-", "DES-CBC3", "3DES", "DES_CBC3", "IDEA", "MD5"} {
+		if strings.Contains(n, bad) {
+			return true
+		}
+	}
+	return false
+}
+
+func sslyzeSortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// readSslyzeJSON decodes a full sslyze --json_out report (one JSON object) and derives
+// facts from each server's structured result.
+func readSslyzeJSON(r io.Reader, s *scanIngest) error {
+	var rep sslyzeReport
+	if err := json.NewDecoder(r).Decode(&rep); err != nil {
+		return err
+	}
+	for i := range rep.ServerScanResults {
+		s.addSslyze(rep.ServerScanResults[i])
+	}
+	return nil
+}
+
+func (s *scanIngest) addSslyze(srv sslyzeServer) {
+	if s.full() {
+		return
+	}
+	// Only a fully completed per-host scan carries a result to interpret; an
+	// unreachable host (ERROR_NO_CONNECTIVITY, etc.) is counted as skipped.
+	if !strings.EqualFold(srv.ScanStatus, "COMPLETED") {
+		s.Skipped++
+		return
+	}
+	host := scanHost(srv.ServerLocation.Hostname)
+	ip := scanHost(srv.ServerLocation.IPAddress)
+	where := host
+	if where == "" {
+		where = ip
+	}
+	port := 0
+	if p := srv.ServerLocation.Port; p > 0 && p <= 65535 {
+		port = p
+	}
+	if where != "" && port != 0 && !s.full() {
+		s.hosts[where] = true
+		u := "https://" + net.JoinHostPort(where, strconv.Itoa(port))
+		if !s.urls[u] {
+			s.urls[u] = true
+			item := assetInputItem{Type: "service", URL: u}
+			if ip != "" {
+				item.IP = ip
+			}
+			s.Assets = append(s.Assets, item)
+		}
+	}
+	target := "the scanned host"
+	if where != "" {
+		target = where
+		if port != 0 {
+			target = net.JoinHostPort(where, strconv.Itoa(port))
+		}
+	}
+	// emit records one derived weakness as a tool_output fact. id and sev are fixed,
+	// derived values; every target-shaped string lives only in the quoted detail.
+	emit := func(id, sev string, detail map[string]any) {
+		if s.full() {
+			return
+		}
+		s.Events++
+		if detail == nil {
+			detail = map[string]any{}
+		}
+		detail["host"], detail["ip"], detail["port"] = host, ip, port
+		s.note("results", id+" ("+sev+")")
+		s.fact(fmt.Sprintf("sslyze: %s (severity %s) on %s; unverified TLS result", id, sev, target), detail)
+	}
+
+	sr := srv.ScanResult
+
+	// Insecure protocol versions still offered.
+	var cr sslyzeCipherResult
+	if sslyzeDone(sr.SSL20, &cr) && cr.IsSupported {
+		emit("sslv2_supported", "critical", map[string]any{"protocol": "SSLv2"})
+	}
+	if sslyzeDone(sr.SSL30, &cr) && cr.IsSupported {
+		emit("sslv3_supported", "high", map[string]any{"protocol": "SSLv3", "cve": "CVE-2014-3566"})
+	}
+	if sslyzeDone(sr.TLS10, &cr) && cr.IsSupported {
+		emit("tls1_0_supported", "low", map[string]any{"protocol": "TLS 1.0"})
+	}
+	if sslyzeDone(sr.TLS11, &cr) && cr.IsSupported {
+		emit("tls1_1_supported", "low", map[string]any{"protocol": "TLS 1.1"})
+	}
+
+	// Weak / anonymous cipher suites, collected across every offered version and
+	// de-duplicated so one defect is one fact (not one per cipher per version).
+	weak := map[string]bool{}
+	anon := map[string]bool{}
+	for _, cmd := range []sslyzeCmd{sr.SSL20, sr.SSL30, sr.TLS10, sr.TLS11, sr.TLS12, sr.TLS13} {
+		var c sslyzeCipherResult
+		if !sslyzeDone(cmd, &c) {
+			continue
+		}
+		for _, a := range c.Accepted {
+			name := a.CipherSuite.Name
+			if name == "" {
+				name = a.CipherSuite.OpenSSLName
+			}
+			if name == "" {
+				continue
+			}
+			switch {
+			case a.CipherSuite.IsAnonymous || strings.Contains(strings.ToUpper(name), "ANON"):
+				anon[name] = true
+			case sslyzeWeakCipher(name):
+				weak[name] = true
+			}
+		}
+	}
+	if len(anon) > 0 {
+		emit("anonymous_ciphers", "high", map[string]any{"ciphers": sslyzeSortedKeys(anon)})
+	}
+	if len(weak) > 0 {
+		emit("weak_ciphers", "medium", map[string]any{"ciphers": sslyzeSortedKeys(weak)})
+	}
+
+	// Known TLS vulnerabilities.
+	var hb struct {
+		V bool `json:"is_vulnerable_to_heartbleed"`
+	}
+	if sslyzeDone(sr.Heartbleed, &hb) && hb.V {
+		emit("heartbleed", "critical", map[string]any{"cve": "CVE-2014-0160"})
+	}
+	var ccs struct {
+		V bool `json:"is_vulnerable_to_ccs_injection"`
+	}
+	if sslyzeDone(sr.CCSInjection, &ccs) && ccs.V {
+		emit("ccs_injection", "high", map[string]any{"cve": "CVE-2014-0224"})
+	}
+	var rbt struct {
+		R string `json:"robot_result"`
+	}
+	if sslyzeDone(sr.Robot, &rbt) && strings.HasPrefix(strings.ToUpper(rbt.R), "VULNERABLE") {
+		emit("robot", "high", map[string]any{"robot_result": rbt.R})
+	}
+	var comp struct {
+		V bool `json:"supports_compression"`
+	}
+	if sslyzeDone(sr.Compression, &comp) && comp.V {
+		emit("tls_compression_crime", "medium", map[string]any{"cve": "CVE-2012-4929"})
+	}
+	var rn struct {
+		Secure bool `json:"supports_secure_renegotiation"`
+		DoS    bool `json:"is_vulnerable_to_client_renegotiation_dos"`
+	}
+	if sslyzeDone(sr.Renegotiation, &rn) {
+		if rn.DoS {
+			emit("client_renegotiation_dos", "medium", nil)
+		}
+		if !rn.Secure {
+			emit("insecure_renegotiation", "medium", map[string]any{"cve": "CVE-2009-3555"})
+		}
+	}
+
+	// Certificate chain problems.
+	var ci sslyzeCertResult
+	if sslyzeDone(sr.CertificateInfo, &ci) {
+		for _, d := range ci.Deployments {
+			if len(d.PathValidation) > 0 {
+				trusted := false
+				var errs []string
+				for _, pv := range d.PathValidation {
+					if pv.Successful {
+						trusted = true
+					} else if pv.ValidationError != nil && *pv.ValidationError != "" {
+						errs = append(errs, pv.TrustStore.Name+": "+*pv.ValidationError)
+					}
+				}
+				if !trusted {
+					emit("certificate_not_trusted", "high", map[string]any{"validation_errors": errs})
+				}
+			}
+			if d.VerifiedHasSHA1 {
+				emit("certificate_sha1_signature", "medium", nil)
+			}
+			if !d.ChainHasValidOrder {
+				emit("certificate_chain_order", "low", nil)
+			}
+		}
+	}
+}

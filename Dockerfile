@@ -295,6 +295,15 @@ RUN pip install --no-cache-dir --break-system-packages \
       jinja2==3.1.4 \
       colorama==0.4.6 \
       tqdm==4.67.1
+# SSLyze: a fast, library-based TLS/SSL configuration scanner — the structured
+# counterpart to testssl.sh (format sslyze-json, skill sslyze-scan). Default-on, like
+# testssl.sh: a small pip package whose nassl/cryptography wheels cover both amd64 and
+# arm64, so it needs no build flag and no compiler in the slim runtime. Pinned; upgrade
+# deliberately. It is a TLS-layer tool and connects directly (not through the re-signing
+# recording proxy) — see the skill. --help exits 0 and smoke-tests the install (a scan
+# itself may exit non-zero while still producing a complete report).
+RUN pip install --no-cache-dir --break-system-packages sslyze==7.0.0 \
+    && sslyze --help >/dev/null
 # Node 22 from the official nodejs.org tarball: bookworm's apt nodejs is 18,
 # Playwright requires >=20, and 20 is end-of-life. 22 matches the CI and release
 # workflows. Verified against a digest pinned here rather than against the fetched

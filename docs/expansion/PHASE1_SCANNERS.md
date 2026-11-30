@@ -134,9 +134,18 @@ Shipped since this doc was written:
   SHA-fetched like the semgrep-rules bake); format `testssl-json`, skill `testssl-scan`.
   It is a TLS-layer tool, so it connects directly (not through the re-signing recording
   proxy) and its one `service` asset + per-weakness facts are evidenced by the handshake.
+- **SSLyze** (TLS/SSL configuration, structured) — a faster, library-based second TLS
+  engine with machine-readable certificate-chain detail. Default-on (a small pip
+  package; `nassl`/`cryptography` wheels cover amd64 and arm64, so no build flag);
+  format `sslyze-json`, skill `sslyze-scan`. Its `--json_out` is a single structured
+  object (not a flat finding list), so the deterministic reader applies rules to derive
+  the weaknesses — insecure protocols still offered, weak/anonymous ciphers, known CVEs
+  (Heartbleed/CCS/ROBOT/CRIME/renegotiation), and untrusted / SHA-1 / mis-ordered
+  certificate chains — each a `service` asset + per-weakness facts, evidenced by the
+  handshake. Like testssl.sh it connects directly (not through the recording proxy); run
+  both and reconcile when you want the cross-check.
 
 Still open:
 
-- **SSLyze** — a faster, library-based TLS scanner; an easy follow-on to testssl.sh
-  (its JSON would get its own deterministic `sslyze-json` reader) when a second TLS
-  engine or machine-readable cert-chain detail is wanted.
+- The TLS slice is now double-covered (testssl.sh + SSLyze). No further scanner is
+  queued for this track; new coverage is proposed as its own item when a gap appears.
