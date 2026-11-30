@@ -3981,6 +3981,10 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_assets_max_shown":  limits.AssetsShown,
 		// Effective target noise profile (off by default): the stored setting, else ARTEX_NOISE_PROFILE.
 		"noise_profile": egress.CurrentProfile().Name,
+		// Veil egress-anonymity posture (off by default). veil_status carries the live
+		// chain state (profile, running, healthy) with no destination metadata.
+		"veil_profile": s.m.VeilProfile(),
+		"veil_status":  s.m.VeilStatus(),
 	}
 }
 
@@ -4036,6 +4040,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		KeenableKey      *string `json:"keenable_search_api_key"`
 		WebSearchProxy   *string `json:"web_search_proxy"`   // dedicated egress proxy (http/https/socks5); null = keep, "" = clear
 		GlobalProxy      *string `json:"global_proxy"`       // global egress proxy (http/https/socks5); null = keep, "" = clear (direct)
+		VeilProfile      *string `json:"veil_profile"`       // veil egress anonymity (off|ghost|phantom); null = keep
 		PythonInterp     *string `json:"python_interpreter"` // python interpreter path for the custom script tool
 		Workers          *int    `json:"workers"`            // number of concurrent worker agents (>0); applies to tasks started afterwards
 		// task concurrency cap: max simultaneously "running" tasks. Off = unlimited; on, new tasks beyond the cap queue and start automatically as slots free up.
@@ -4272,6 +4277,15 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		changed = true // capture-off egress is baked into agents at build time → rebuild
+	}
+	if req.VeilProfile != nil {
+		// Precondition failures (capture off / tor missing / manual proxy set / an
+		// out-of-scope profile like chameleon) are client errors, not a 500.
+		if err := s.m.SetVeilProfile(*req.VeilProfile); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		changed = true
 	}
 	if req.WebSearchEnabled != nil || req.WebSearchBackend != nil || req.BraveKey != nil || req.TavilyKey != nil || req.KeenableKey != nil || req.WebSearchProxy != nil {
 		// Fill unspecified fields from current state so a partial PUT doesn't reset them.

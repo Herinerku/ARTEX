@@ -26,6 +26,7 @@ import (
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/artex/traffic/rewrite"
+	"github.com/Autumn-27/artex/veil"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -300,6 +301,13 @@ type Manager struct {
 	// capture is on it becomes the MITM's upstream; when capture is off it is
 	// injected into agent bash env / WebFetch directly. See ProxyAddr.
 	globalProxy string
+	// veilProfile is the active Veil egress-anonymity posture (off|ghost|phantom);
+	// veil runs the Tor chain. When non-off, the recording proxy's egress upstream is
+	// Veil's SOCKS entry — set DOWNSTREAM of the scope gate and the recording, so Veil
+	// conceals the origin from the target only and never bypasses scope or audit. See
+	// veil/ and docs/expansion/PHASE3_VEIL.md.
+	veilProfile veil.ProfileName
+	veil        *veil.Manager
 }
 
 // Settings keys the UI toggles at runtime.
@@ -316,6 +324,10 @@ const (
 	// (http/https/socks5). Empty = direct. Distinct from web_search_proxy (which
 	// only routes the search backend) and the per-profile LLM proxy.
 	settingGlobalProxy = "global_proxy"
+	// settingVeilProfile is the Veil egress-anonymity posture (off|ghost|phantom).
+	// Non-off requires traffic capture + the tor binary (WITH_VEIL), and is mutually
+	// exclusive with a manual global_proxy. See SetVeilProfile.
+	settingVeilProfile = "veil_profile"
 	settingWorkers     = "workers"
 	settingLLMRecord   = "llm_record"
 	// LLM failover (round-robin). Off by default — when on, an agent on the "globally
@@ -469,6 +481,11 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg),
 		taskUserAgents: cfg.TaskUserAgents,
 	}
+	// Veil (engagement-scoped operator egress anonymity). The Tor binary is resolved
+	// from PATH (present only in a WITH_VEIL build); without it, non-off profiles are
+	// refused with a clear message. Starts off; applied from settings below.
+	m.veil = veil.NewManager(filepath.Join(dir, "veil"), "")
+	m.veilProfile = veil.ProfileOff
 	// Behind any proxy in the path (the recording proxy, the global egress proxy,
 	// or a custom tool's own proxy) the proxy chooses the address, so a target
 	// approval is name-only.
@@ -560,12 +577,43 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if v, ok, _ := pg.GetSetting(settingGlobalProxy); ok {
 		m.globalProxy = strings.TrimSpace(v)
 	}
+	// Veil posture (off by default). It requires traffic capture + the tor binary and
+	// is mutually exclusive with a manual global proxy; if any precondition is unmet,
+	// stay off rather than fail startup.
+	if v, ok, _ := pg.GetSetting(settingVeilProfile); ok {
+		if p, err := veil.ParseProfile(v); err == nil {
+			m.veilProfile = p
+		}
+	}
+	if m.veilProfile != veil.ProfileOff {
+		reason := ""
+		switch {
+		case !m.TrafficEnabled():
+			reason = "traffic capture is off"
+		case !m.veil.TorAvailable():
+			reason = "tor is not installed (build with --build-arg WITH_VEIL=1)"
+		case m.globalProxy != "":
+			reason = "a manual global egress proxy is set"
+		}
+		if reason != "" {
+			log.Printf("[veil] stored profile %q not applied: %s; staying off", m.veilProfile, reason)
+			m.veilProfile = veil.ProfileOff
+		}
+	}
+	// Apply the effective egress upstream (Veil entry when a profile is active, else
+	// the manual global proxy). Neither the stored value nor the error (which quotes
+	// it) is logged: both can carry proxy credentials.
 	if m.traffic != nil {
-		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
-			// Neither the stored value nor err (which quotes it) is logged: both
-			// can carry the proxy credentials.
+		if err := m.applyEgressUpstream(); err != nil {
 			log.Printf("[proxy] global proxy %q invalid, ignored; set it again in Settings (shown without credentials, empty when it cannot be parsed)", proxyWithoutCredentials(m.globalProxy))
 		}
+	}
+	if m.veilProfile != veil.ProfileOff {
+		go func(p veil.ProfileName) {
+			if _, err := m.veil.SetProfile(context.Background(), p); err != nil {
+				log.Printf("[veil] startup bringup of profile %q failed: %v", p, err)
+			}
+		}(m.veilProfile)
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
@@ -970,6 +1018,12 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 		if _, err := traffic.ValidateProxyURL(raw); err != nil {
 			return err
 		}
+		m.mu.RLock()
+		veilOn := m.veilProfile != veil.ProfileOff
+		m.mu.RUnlock()
+		if veilOn {
+			return fmt.Errorf("disable veil before setting a global egress proxy: they both set the egress upstream")
+		}
 	}
 	if err := m.pg.SetSetting(settingGlobalProxy, raw); err != nil {
 		return err
@@ -977,19 +1031,108 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 	m.mu.Lock()
 	m.globalProxy = raw
 	m.mu.Unlock()
+	// Apply the effective upstream (= raw here, since veil is off) and keep the
+	// browser MCP's egress in sync.
+	return m.applyEgressUpstream()
+}
+
+// effectiveUpstream picks the egress upstream the recording proxy forwards target
+// traffic through: the Veil SOCKS entry when a Veil profile is active (so traffic
+// exits through the anonymity chain, failing closed until it is up), otherwise the
+// operator's manual global proxy (empty = direct). Veil and a manual global proxy are
+// mutually exclusive (enforced by SetVeilProfile / SetGlobalProxy). Pure, so the
+// selection is unit-testable without a live server.
+func effectiveUpstream(veilOn bool, veilSocksURL, globalProxy string) string {
+	if veilOn {
+		return veilSocksURL
+	}
+	return globalProxy
+}
+
+// applyEgressUpstream applies the effective upstream to the recording proxy and syncs
+// the browser MCP. This is the ONLY thing Veil changes — never the scope gate or the
+// recording — so a target request is still scope-checked and recorded before it
+// reaches Veil.
+func (m *Manager) applyEgressUpstream() error {
+	m.mu.RLock()
+	veilOn := m.veilProfile != veil.ProfileOff
+	gp := m.globalProxy
+	m.mu.RUnlock()
+	up := effectiveUpstream(veilOn, m.veil.SocksURL(), gp)
 	if m.traffic != nil {
-		if err := m.traffic.SetUpstreamProxy(raw); err != nil {
+		if err := m.traffic.SetUpstreamProxy(up); err != nil {
 			return err
 		}
 	}
-	// Keep the browser MCP's egress in sync with the new global proxy too.
 	m.syncBrowserMCPProxy()
+	return nil
+}
+
+// VeilProfile returns the active Veil posture name (off|ghost|phantom).
+func (m *Manager) VeilProfile() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return string(m.veilProfile)
+}
+
+// VeilStatus returns a read-only snapshot of Veil's chain state (no destination data).
+func (m *Manager) VeilStatus() veil.Status {
+	if m.veil == nil {
+		return veil.Status{}
+	}
+	return m.veil.Status()
+}
+
+// SetVeilProfile validates and applies a Veil egress-anonymity posture
+// (off|ghost|phantom). A non-off profile requires traffic capture on (Veil routes the
+// recording proxy's egress), the tor binary (WITH_VEIL build), and no manual global
+// proxy. The Tor chain is brought up asynchronously; until it is listening the egress
+// fails closed (never direct), so the origin is never exposed while Veil is "on".
+// Veil never touches the scope gate, the recording, or the audit.
+func (m *Manager) SetVeilProfile(name string) error {
+	p, err := veil.ParseProfile(name) // refuses "chameleon" and unknown profiles
+	if err != nil {
+		return err
+	}
+	if p != veil.ProfileOff {
+		if !m.TrafficEnabled() {
+			return fmt.Errorf("enable traffic capture before enabling veil: veil routes the recording proxy's egress")
+		}
+		if !m.veil.TorAvailable() {
+			return fmt.Errorf("veil requires the tor binary; build the image with --build-arg WITH_VEIL=1")
+		}
+		if m.GlobalProxy() != "" {
+			return fmt.Errorf("disable the global egress proxy before enabling veil: they both set the egress upstream")
+		}
+	}
+	if err := m.pg.SetSetting(settingVeilProfile, string(p)); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.veilProfile = p
+	m.mu.Unlock()
+	if p == veil.ProfileOff {
+		m.veil.Close()
+		return m.applyEgressUpstream() // -> manual global proxy / direct
+	}
+	// Apply the fail-closed Veil upstream first, then bring Tor up off this goroutine.
+	if err := m.applyEgressUpstream(); err != nil {
+		return err
+	}
+	go func() {
+		if _, err := m.veil.SetProfile(context.Background(), p); err != nil {
+			log.Printf("[veil] profile %q failed to come up: %v", p, err)
+		}
+	}()
 	return nil
 }
 
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.veil != nil {
+		m.veil.Close()
+	}
 	if m.traffic != nil {
 		m.traffic.Close()
 	}

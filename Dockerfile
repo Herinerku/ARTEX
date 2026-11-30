@@ -375,6 +375,26 @@ RUN if [ "${WITH_CLOUD}" = "1" ]; then set -eux; \
       echo "cloud posture scanners not built (WITH_CLOUD=${WITH_CLOUD}); pass --build-arg WITH_CLOUD=1 to include them"; \
     fi
 
+# ------------------------------------------------------------------- Veil (Tor) ---
+# Veil is ARTEX's engagement-scoped operator egress anonymity layer (Ghost = a single
+# Tor hop). Optional and OFF by default (`--build-arg WITH_VEIL=1`): Tor is only needed
+# when an operator wants origin-IP concealment FROM THE TARGET for an authorized
+# engagement. Veil plugs in at the egress-upstream position, downstream of the scope
+# gate and the recording/evidence proxy, so it conceals the origin from the target only
+# and never bypasses scope or audit — see docs/expansion/PHASE3_VEIL.md and
+# CAPABILITIES-BOUNDARY.md. obfs4proxy is included for pluggable transports (needs
+# operator-supplied bridge lines to be useful). Installed via apt like the other
+# network staples (nmap/hydra/…); apt's signing is the integrity guarantee here.
+ARG WITH_VEIL=0
+RUN if [ "${WITH_VEIL}" = "1" ]; then set -eux; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends tor obfs4proxy; \
+      rm -rf /var/lib/apt/lists/*; \
+      tor --version; \
+    else \
+      echo "veil (tor) not built (WITH_VEIL=${WITH_VEIL}); pass --build-arg WITH_VEIL=1 to include it"; \
+    fi
+
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
 # @playwright/mcp: the seeded browser MCP runs the playwright-mcp binary directly.
 # `npx @playwright/mcp` is not used: it queries the npm registry on every start even
