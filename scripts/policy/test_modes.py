@@ -174,5 +174,49 @@ class SourceAuditBody(unittest.TestCase):
         self.assertFalse(body["seed_first_intent"])
 
 
+class CloudAuditBody(unittest.TestCase):
+    def test_goal_is_targetless_and_passes_the_gate(self):
+        goal = modes.cloud_audit_goal("aws", account="123456789012")
+        self.assertIn("[targetless]", goal)
+        modes.check_goal(goal)  # no raise
+
+    def test_goal_names_no_external_url_or_host(self):
+        # The account is credential-defined, never a host — the goal must carry no
+        # http(s) URL (same discipline as source-audit's scope-seed guard).
+        goal = modes.cloud_audit_goal("aws")
+        self.assertNotIn("http://", goal)
+        self.assertNotIn("https://", goal)
+
+    def test_body_gate_off_and_no_allowlist(self):
+        # Honest posture: no host allow-list (AWS endpoints are wildcard) and the
+        # gate is off so the autonomous scan is not prompted per endpoint; the
+        # account boundary is the read-only credential + the deny-constraints.
+        body, constraints = modes.build_task_body("cloud-audit", [], modes.cloud_audit_goal("aws"))
+        self.assertFalse(body["target_gate"])
+        self.assertEqual(body["intercept_rules"], [])
+        self.assertTrue(body["seed_first_intent"])
+        self.assertTrue(constraints)
+
+    def test_no_scope_required(self):
+        # Building with no scope hosts must work (the account is not a host).
+        modes.build_task_body("cloud-audit", [], modes.cloud_audit_goal("aws"))
+
+    def test_scope_hosts_never_leak_as_rules(self):
+        # Even if a caller passes hosts, cloud-audit emits no allow rules — it must
+        # not masquerade as a host-scoped mode.
+        body, _ = modes.build_task_body("cloud-audit", ["evil.example.com"], modes.cloud_audit_goal("aws"))
+        self.assertEqual(body["intercept_rules"], [])
+
+    def test_unsupported_provider_rejected(self):
+        for p in ("azure", "gcp", "oracle", "aws;rm"):
+            with self.assertRaises(modes.ModeError):
+                modes.cloud_audit_goal(p)
+
+    def test_account_label_cannot_look_like_a_host(self):
+        for a in ("evil.example.com", "a/b", "x" * 65):
+            with self.assertRaises(modes.ModeError):
+                modes.cloud_audit_goal("aws", account=a)
+
+
 if __name__ == "__main__":
     unittest.main()

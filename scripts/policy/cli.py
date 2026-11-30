@@ -124,6 +124,31 @@ def cmd_source_audit(args) -> int:
     return 0 if (g["passed"] or not g["blocking"]) else 2
 
 
+def cmd_cloud_audit(args) -> int:
+    if args.dry_run:
+        goal = modes_mod.cloud_audit_goal(args.provider, account=args.account)
+        body, constraints = modes_mod.build_task_body(
+            "cloud-audit", [], goal,
+            llm_profile_ids=_profiles(args.llm_profiles), timeout_seconds=args.timeout,
+        )
+        print(json.dumps({"POST /api/tasks": body, "constraints": constraints}, indent=2))
+        return 0
+
+    gate_cfg = {"fail_on_severity": args.fail_on} if args.fail_on else None
+    res = runner_mod.run_cloud_audit(
+        _client(args),
+        provider=args.provider,
+        account=args.account or None,
+        llm_profile_ids=_profiles(args.llm_profiles),
+        timeout_seconds=args.timeout,
+        gate_cfg=gate_cfg,
+        report_dir=args.report_dir,
+    )
+    print(json.dumps({k: res[k] for k in ("task_id", "status", "mode", "gate", "report_path", "cloud")}, indent=2))
+    g = res["gate"]
+    return 0 if (g["passed"] or not g["blocking"]) else 2
+
+
 def cmd_bundle(args) -> int:
     out = args.out or f"./bundle-task-{args.task}"
     res = runner_mod.collect_bundle(
@@ -234,6 +259,21 @@ def build_parser() -> argparse.ArgumentParser:
     sa.add_argument("--report-dir", default=None, dest="report_dir", help="write the ARTEX markdown report here")
     sa.add_argument("--dry-run", action="store_true", help="print the task body + constraints; create/upload nothing")
     sa.set_defaults(func=cmd_source_audit)
+
+    ca = sub.add_parser("cloud-audit",
+                        help="read-only AWS cloud posture scan (Prowler/ScoutSuite); read-only credentials "
+                             "must already be in the ARTEX agent environment — they are never passed here")
+    ca.add_argument("--provider", default="aws", help="cloud provider (aws only today)")
+    ca.add_argument("--account", default=None,
+                    help="descriptive account label for the goal text (optional; the account is defined by "
+                         "the credentials in the agent environment, not by this flag)")
+    ca.add_argument("--llm-profiles", default="", dest="llm_profiles", help="comma-separated LLM profile ids")
+    ca.add_argument("--timeout", type=int, default=None, help="override the mode's default timeout (seconds)")
+    ca.add_argument("--fail-on", default=None, dest="fail_on",
+                    help="gate: fail if any finding is at/above this severity (low|medium|high|critical)")
+    ca.add_argument("--report-dir", default=None, dest="report_dir", help="write the ARTEX markdown report here")
+    ca.add_argument("--dry-run", action="store_true", help="print the task body + constraints; create nothing")
+    ca.set_defaults(func=cmd_cloud_audit)
 
     b = sub.add_parser("bundle", help="assemble a signed evidence bundle for a completed task")
     b.add_argument("--task", type=int, required=True, help="the completed task id")

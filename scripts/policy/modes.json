@@ -63,6 +63,23 @@
         "Source-audit mode: white-box analysis of the single operator-provisioned first-party source location named in your intent ONLY. There is no live target. Make NO network request to any host: do not fetch a repository, a dependency, or a vulnerability database over the network. Run trivy (with --skip-db-update --offline-scan), gitleaks and semgrep against the provisioned source tree, write each tool's JSON to your work directory, and ingest it with ingest_scan_output. Every result is unverified until you confirm it in the source; a secret is evidence of a leak, never a value to copy.",
         "Scan only the one provisioned location you were given. Never scan an unrelated package, image, or path, and never reach outside it. If the provisioned source is not present where your intent says it is, stop and ask the operator (ask_operator) rather than scanning anything else."
       ]
+    },
+    "cloud-audit": {
+      "label": "Cloud audit",
+      "summary": "Read-only AWS cloud security-posture review (Prowler/ScoutSuite) of an account the operator supplied read-only credentials for. No live URL target.",
+      "_scope_note": "Unlike assessment, there is no host allow-whitelist: cloud posture scanners reach AWS's many wildcard API endpoints (*.amazonaws.com), which the per-host exact_domain allow-list cannot express, and they produce no host/url asset for the asset-level gate to bound. target_gate is OFF so the autonomous scan is not prompted per endpoint; the account boundary is the READ-ONLY CREDENTIAL the operator supplies plus the deny-constraints below, not a hard network gate. This is a weaker scope than assessment and is honest about it.",
+      "target_gate": false,
+      "allowlist_from_scope": false,
+      "require_scope": false,
+      "seed_first_intent": true,
+      "offline": false,
+      "default_timeout_seconds": 2400,
+      "recommended_noise_profile": "quiet",
+      "recommended_budget_tokens": 0,
+      "constraints": [
+        "Cloud-audit mode: read-only AWS security-posture assessment of the single account the operator authorized, using the read-only credentials in the task environment. Run prowler (prowler aws --output-formats json-ocsf -o . --output-filename prowler) and/or scout (scout aws --no-browser --report-dir .), write each tool's JSON into the work directory, and ingest it with ingest_scan_output (prowler-json / scoutsuite-json). Make ONLY read-only describe/list/get API calls: never a write, change, create or delete call, and never use the credentials for anything else. Reach only AWS API endpoints; make no request to any other host. Every result is unverified until confirmed with a read-only check.",
+        "Scan only the one account the provided credentials belong to; confirm it with aws sts get-caller-identity. Never target another account, another cloud, or an unrelated host. Never print, log, echo, or copy a credential value into a command, fact, finding, or report. If the credentials are missing or are not read-only, stop and ask the operator (ask_operator) rather than proceeding."
+      ]
     }
   }
 }

@@ -182,6 +182,47 @@ def run_source_audit(
     return res
 
 
+def run_cloud_audit(
+    api: ArtexApi,
+    *,
+    provider: str = "aws",
+    account: str | None = None,
+    name: str | None = None,
+    llm_profile_ids=None,
+    timeout_seconds: int | None = None,
+    gate_cfg: dict | None = None,
+    report_dir: str | None = None,
+    poll_s: int = 20,
+) -> dict:
+    """Read-only cloud security-posture audit (Prowler / ScoutSuite).
+
+    The account under review is defined by the READ-ONLY credentials the operator
+    has placed in the ARTEX agent environment (e.g. an AWS SecurityAudit role's
+    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN) — this runner
+    never handles or forwards a credential value. The ``cloud-audit`` mode runs with
+    target_gate off and no host allow-list; the credential and the deny-constraints
+    are the account boundary (see the mode's _scope_note). No live URL target.
+    """
+    prov = modes_mod.validate_cloud_provider(provider)
+    goal = modes_mod.cloud_audit_goal(prov, account=account)
+    label = f"{prov.upper()} account" + (f" {account.strip()}" if account and account.strip() else "")
+    _log(f"cloud audit: {label} (credentials read from the agent environment, not forwarded here)")
+    res = run_mode(
+        api,
+        mode="cloud-audit",
+        scope_hosts=[],
+        goal=goal,
+        name=name or f"Cloud audit - {label}",
+        llm_profile_ids=llm_profile_ids,
+        timeout_seconds=timeout_seconds,
+        gate_cfg=gate_cfg,
+        report_dir=report_dir,
+        poll_s=poll_s,
+    )
+    res["cloud"] = {"provider": prov, "account": (account or "").strip() or None}
+    return res
+
+
 def _token_subject(token: str) -> str | None:
     """Best-effort JWT subject (sub) for attribution — decode only, no verify."""
     try:

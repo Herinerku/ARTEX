@@ -99,6 +99,61 @@ def source_audit_goal(location: str, *, label: str | None = None) -> str:
     )
 
 
+# Cloud providers the cloud-audit mode supports today. AWS only; Azure/GCP are a
+# later addition (the scanners support them, but the skills and credential model
+# are written for AWS).
+_CLOUD_PROVIDERS = {"aws"}
+
+# An account label is descriptive only (it names the account in the goal text). It
+# must not look like a host — no dots or slashes — so it can never be mistaken for a
+# network target even if the [targetless] marker were ever stripped downstream.
+_CLOUD_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9 _:-]{0,64}$")
+
+
+def validate_cloud_provider(provider: str) -> str:
+    p = (provider or "aws").strip().lower()
+    if p not in _CLOUD_PROVIDERS:
+        raise ModeError(
+            f"unsupported cloud provider {provider!r}: only "
+            f"{', '.join(sorted(_CLOUD_PROVIDERS))} is supported today"
+        )
+    return p
+
+
+def cloud_audit_goal(provider: str = "aws", *, account: str | None = None) -> str:
+    """Compose the [targetless] goal for a cloud-audit task.
+
+    The account is defined by the read-only credentials the operator places in the
+    task environment, not by a host, so the goal is marked ``[targetless]``: the
+    server goal gate passes and the seeder parses no network target from it. The
+    optional ``account`` label is descriptive only and is validated to a non-host
+    shape so it can never read as a target.
+    """
+    p = validate_cloud_provider(provider)
+    acct = (account or "").strip()
+    if not _CLOUD_ACCOUNT_RE.match(acct):
+        raise ModeError(
+            f"invalid account label {account!r}: use letters, digits, space, '_', ':' "
+            "or '-' only (no dots or slashes) so it cannot look like a host"
+        )
+    who = f" (account {acct})" if acct else ""
+    return (
+        "[targetless] Read-only cloud security-posture audit of the authorized "
+        f"{p.upper()} account{who} using the read-only credentials provided in the "
+        "task environment. Run prowler (prowler aws --output-formats json-ocsf -o . "
+        "--output-filename prowler) and/or scout (scout aws --no-browser --report-dir "
+        "."
+        "), write each tool's JSON into the work directory, and ingest it with "
+        "ingest_scan_output (prowler-json / scoutsuite-json). Make only read-only "
+        "describe/list/get API calls and reach only AWS API endpoints — no write or "
+        "state-changing call, and no other host. Confirm the account with "
+        "aws sts get-caller-identity; never print, log, or persist a credential value. "
+        "Success is a documented set of verified, read-only posture findings (or a "
+        "clean result) for that one account, every finding confirmed by a read-only "
+        "check."
+    )
+
+
 def check_goal(goal: str) -> None:
     """Raise ModeError when a goal would be rejected by the server's goal gate.
 
