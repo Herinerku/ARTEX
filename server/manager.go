@@ -604,6 +604,8 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			reason = "traffic capture is off"
 		case !m.veil.TorAvailable():
 			reason = "tor is not installed (build with --build-arg WITH_VEIL=1)"
+		case m.veilProfile == veil.ProfilePhantom && !m.veil.NymAvailable():
+			reason = "nym-socks5-client is not installed (build with --build-arg WITH_NYM=1)"
 		case m.globalProxy != "":
 			reason = "a manual global egress proxy is set"
 		}
@@ -1112,6 +1114,9 @@ func (m *Manager) SetVeilProfile(name string) error {
 		}
 		if !m.veil.TorAvailable() {
 			return fmt.Errorf("veil requires the tor binary; build the image with --build-arg WITH_VEIL=1")
+		}
+		if p == veil.ProfilePhantom && !m.veil.NymAvailable() {
+			return fmt.Errorf("veil profile phantom requires the nym-socks5-client binary; build the image with --build-arg WITH_NYM=1")
 		}
 		if m.GlobalProxy() != "" {
 			return fmt.Errorf("disable the global egress proxy before enabling veil: they both set the egress upstream")

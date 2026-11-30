@@ -27,29 +27,34 @@ type Hop interface {
 // and so the Nym hop can be registered when it lands.
 type hopFactory func(spec HopSpec) (Hop, error)
 
+// upstreamSetter is a Hop that can route its own egress through an upstream SOCKS5
+// proxy (another hop). It is how a non-terminal hop chains into the next one — e.g.
+// the Tor hop dials its guards through the Nym hop for Phantom. A terminal hop (the
+// one that reaches the internet, such as Nym) does not implement it.
+type upstreamSetter interface {
+	SetUpstreamSOCKS(addr string)
+}
+
 // Chain is an ordered set of hops for one profile. The agent connects to the entry
-// (first) hop. For the single-hop Ghost profile, entry == the Tor hop.
-//
-// Multi-hop forwarding (wiring hop N's egress through hop N+1, for Phantom's
-// Tor->Nym) is deferred with the Nym hop; Build refuses a >1-hop profile until then,
-// so a chain never silently drops a hop and routes through a shorter path than the
-// operator selected.
+// (first) hop; each hop routes its egress through the next, and the last hop reaches
+// the internet. For single-hop Ghost, entry == the Tor hop. For Phantom the order is
+// {Tor, Nym}: the agent connects to Tor (entry), Tor dials out through Nym, so the
+// wire is operator -> Nym mixnet -> Tor guard -> Tor exit -> target.
 type Chain struct {
 	profile ProfileName
 	hops    []Hop
 }
 
-// Build constructs (but does not start) the chain for a profile using factory.
+// Build constructs (but does not start) the chain for a profile using factory. It
+// never silently shortens a chain: an unavailable hop makes factory fail (e.g. the
+// Nym hop without the WITH_NYM binary), and a non-terminal hop that cannot route
+// through an upstream is rejected here rather than quietly bypassing the next hop.
 func Build(p Profile, factory hopFactory) (*Chain, error) {
 	if p.Name == ProfileOff {
 		return &Chain{profile: ProfileOff}, nil
 	}
 	if len(p.Hops) == 0 {
 		return nil, fmt.Errorf("veil: profile %q has no hops", p.Name)
-	}
-	if len(p.Hops) > 1 {
-		return nil, fmt.Errorf("%w: profile %q needs %d hops; multi-hop chaining (Tor->Nym) is not implemented yet",
-			ErrHopNotImplemented, p.Name, len(p.Hops))
 	}
 	hops := make([]Hop, 0, len(p.Hops))
 	for _, spec := range p.Hops {
@@ -62,17 +67,49 @@ func Build(p Profile, factory hopFactory) (*Chain, error) {
 		}
 		hops = append(hops, h)
 	}
+	// Every hop but the last must be able to chain through the next one, or the
+	// selected multi-hop path cannot be built — fail loudly instead of running a
+	// shorter chain than the operator chose.
+	for i := 0; i < len(hops)-1; i++ {
+		if _, ok := hops[i].(upstreamSetter); !ok {
+			for _, h := range hops {
+				_ = h.Close()
+			}
+			return nil, fmt.Errorf("%w: profile %q hop %d (%s) cannot route through the next hop",
+				ErrHopNotImplemented, p.Name, i, hops[i].Kind())
+		}
+	}
 	return &Chain{profile: p.Name, hops: hops}, nil
 }
 
-// Start brings up every hop in order.
+// Start brings the chain up from the terminal hop back to the entry, so each hop's
+// upstream listener is already running before the hop that dials through it starts.
+// Before starting a non-terminal hop, its egress is pointed at the next hop's SOCKS
+// address. On any failure the hops already started (the later ones) are stopped.
 func (c *Chain) Start(ctx context.Context) error {
-	for _, h := range c.hops {
-		if err := h.Start(ctx); err != nil {
-			return fmt.Errorf("veil: starting %s hop: %w", h.Kind(), err)
+	for i := len(c.hops) - 1; i >= 0; i-- {
+		if i < len(c.hops)-1 {
+			// guaranteed by Build, but assert rather than route around a hop
+			us, ok := c.hops[i].(upstreamSetter)
+			if !ok {
+				c.stopFrom(i + 1)
+				return fmt.Errorf("veil: %s hop cannot route through the next hop", c.hops[i].Kind())
+			}
+			us.SetUpstreamSOCKS(c.hops[i+1].SOCKSAddr())
+		}
+		if err := c.hops[i].Start(ctx); err != nil {
+			c.stopFrom(i + 1)
+			return fmt.Errorf("veil: starting %s hop: %w", c.hops[i].Kind(), err)
 		}
 	}
 	return nil
+}
+
+// stopFrom closes hops[from:] (the already-started, internet-ward hops).
+func (c *Chain) stopFrom(from int) {
+	for j := from; j < len(c.hops); j++ {
+		_ = c.hops[j].Close()
+	}
 }
 
 // EntryAddr is the SOCKS5 "host:port" the egress upstream points at (the first hop).

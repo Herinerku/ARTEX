@@ -21,12 +21,17 @@ func torBootstrapLine(line string) bool {
 
 // torrc builds a minimal tor configuration. A transport (e.g. "obfs4") needs
 // operator-supplied bridge lines to be useful; plain Tor (no transports) is the
-// Ghost default. Pure so it is unit-testable.
-func torrc(socksAddr, dataDir, obfs4Path string, transports []string) string {
+// Ghost default. A non-empty upstreamSocks makes Tor reach the Tor network THROUGH
+// that SOCKS5 proxy (the Phantom chain: Tor dials its guards through the Nym hop).
+// Pure so it is unit-testable.
+func torrc(socksAddr, dataDir, obfs4Path, upstreamSocks string, transports []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "SocksPort %s\n", socksAddr)
 	fmt.Fprintf(&b, "DataDirectory %s\n", dataDir)
 	b.WriteString("AvoidDiskWrites 1\n")
+	if upstreamSocks != "" {
+		fmt.Fprintf(&b, "Socks5Proxy %s\n", upstreamSocks)
+	}
 	for _, t := range transports {
 		if t == "obfs4" && obfs4Path != "" {
 			fmt.Fprintf(&b, "ClientTransportPlugin obfs4 exec %s\n", obfs4Path)
@@ -42,6 +47,7 @@ type TorHop struct {
 	obfs4Path  string
 	dataDir    string
 	socksAddr  string
+	upstream   string // non-empty: reach the Tor network through this SOCKS5 proxy (Phantom)
 	transports []string
 	bootstrap  time.Duration
 
@@ -62,6 +68,18 @@ func NewTorHop(binPath, dataDir, socksAddr string, transports []string) *TorHop 
 // SetObfs4Path points obfs4 transports at an obfs4proxy binary (empty = disabled).
 func (h *TorHop) SetObfs4Path(p string) { h.obfs4Path = p }
 
+// SetUpstreamSOCKS makes Tor reach the Tor network through an upstream SOCKS5 proxy
+// (the Nym hop, for Phantom). Bootstrapping through a mixnet is slow, so the deadline
+// is widened. Called by the chain before Start, never concurrently with it.
+func (h *TorHop) SetUpstreamSOCKS(addr string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.upstream = addr
+	if addr != "" && h.bootstrap < 180*time.Second {
+		h.bootstrap = 180 * time.Second
+	}
+}
+
 func (h *TorHop) Kind() HopKind     { return HopTor }
 func (h *TorHop) SOCKSAddr() string { return h.socksAddr }
 
@@ -81,7 +99,7 @@ func (h *TorHop) Start(ctx context.Context) error {
 		return fmt.Errorf("tor data dir: %w", err)
 	}
 	rcPath := filepath.Join(h.dataDir, "torrc")
-	if err := os.WriteFile(rcPath, []byte(torrc(h.socksAddr, h.dataDir, h.obfs4Path, h.transports)), 0o600); err != nil {
+	if err := os.WriteFile(rcPath, []byte(torrc(h.socksAddr, h.dataDir, h.obfs4Path, h.upstream, h.transports)), 0o600); err != nil {
 		return fmt.Errorf("write torrc: %w", err)
 	}
 	cmd := exec.Command(h.binPath, "-f", rcPath)

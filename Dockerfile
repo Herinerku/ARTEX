@@ -10,6 +10,11 @@
 # binaries job uses, so the image binary and the published release binary come from
 # one source.
 
+# WITH_NYM selects the Nym builder stage below (0 = a no-op placeholder that pulls no
+# Rust toolchain). Declared here, before the first FROM, so it can drive the
+# `FROM nymbuild-${WITH_NYM}` alias; the runtime stage re-declares it to gate install.
+ARG WITH_NYM=0
+
 # ---------------------------------------------------------------- frontend ---
 # Pinned to the Node 22 line the CI/release workflows use. On the build platform
 # only; the frontend static export is architecture-independent.
@@ -224,6 +229,50 @@ RUN set -eux; \
     rm -rf /opt/testssl.sh/.git; \
     test -x /opt/testssl.sh/testssl.sh
 
+# ------------------------------------------------- Veil Nym hop (Phantom) ---
+# The Phantom profile adds a Nym mixnet hop that the Tor hop dials THROUGH
+# (operator -> Nym mixnet -> Tor guard -> Tor exit -> target), for traffic-analysis
+# resistance on the operator->guard leg. Nym publishes release binaries for x86_64
+# only (no aarch64 asset), so the client is built from source, pinned to a release
+# commit and asserted — the same integrity anchor as the testssl/semgrep-rules bakes.
+#
+# This is a HEAVY, opt-in build (a large Rust workspace), so it is OFF by default and
+# isolated in its own stage: with WITH_NYM=0 the `nymbuild` alias resolves to a no-op
+# placeholder (based on the already-built `build` stage), so a default image pull NO
+# Rust toolchain and runs NO cargo build. The runtime stage copies the staged binary
+# (real or placeholder) and only installs it when WITH_NYM=1.
+#
+# Built for the runtime's TARGETARCH natively (no --platform pin); a cross-arch build
+# emulates under QEMU (slow but correct). Pin bump: change both NYM_COMMIT and NYM_TAG
+# together, and RUST_IMAGE to satisfy the crate MSRV (clients/socks5 Cargo.toml).
+FROM rust:1.90-bookworm AS nymbuild-1
+ARG NYM_TAG=nym-binaries-v2026.23-jakarta
+ARG NYM_COMMIT=5656a4ada84526d18c7e2a129ecba4226ac2de07
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends pkg-config libssl-dev protobuf-compiler clang cmake; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /src/nym; cd /src/nym; \
+    git init -q; \
+    git remote add origin https://github.com/nymtech/nym; \
+    git fetch -q --depth 1 origin "$NYM_COMMIT"; \
+    git checkout -q FETCH_HEAD; \
+    got="$(git rev-parse HEAD)"; \
+    if [ "$got" != "$NYM_COMMIT" ]; then echo "nym commit mismatch (tag $NYM_TAG): want $NYM_COMMIT got $got" >&2; exit 1; fi; \
+    cargo build --release --locked -p nym-socks5-client; \
+    mkdir -p /nym; \
+    cp target/release/nym-socks5-client /nym/nym-socks5-client; \
+    /nym/nym-socks5-client --help >/dev/null
+
+# WITH_NYM=0 placeholder: reuse the already-built `build` stage (pulls nothing new) and
+# emit a 0-byte file so the runtime COPY has a source. The runtime stage removes it.
+FROM build AS nymbuild-0
+RUN mkdir -p /nym && : > /nym/nym-socks5-client
+
+# Select the Nym builder by the global WITH_NYM arg. Only the chosen alias is in the
+# final image's build graph, so WITH_NYM=0 never triggers the Rust stage.
+FROM nymbuild-${WITH_NYM} AS nymbuild
+
 # ---------------------------------------------------------------- runtime ---
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 ARG TARGETARCH
@@ -424,6 +473,22 @@ RUN if [ "${WITH_VEIL}" = "1" ]; then set -eux; \
     else \
       echo "veil (tor) not built (WITH_VEIL=${WITH_VEIL}); pass --build-arg WITH_VEIL=1 to include it"; \
     fi
+
+# ------------------------------------------------------- Veil Nym hop (Phantom) ---
+# The nym-socks5-client built in the nymbuild stage above (real binary when WITH_NYM=1,
+# a 0-byte placeholder when 0). Install + verify it only when WITH_NYM=1; otherwise the
+# placeholder is copied and discarded and phantom stays unavailable (the veil manager
+# then errors cleanly, and the ghost profile is unaffected). Needs WITH_VEIL=1 too:
+# phantom is a Tor->Nym chain, so Tor must also be present.
+ARG WITH_NYM
+COPY --from=nymbuild /nym/nym-socks5-client /opt/nym-staging/nym-socks5-client
+RUN if [ "${WITH_NYM:-0}" = "1" ]; then set -eux; \
+      install -D -m 0755 /opt/nym-staging/nym-socks5-client /usr/local/bin/nym-socks5-client; \
+      nym-socks5-client --help >/dev/null 2>&1 || nym-socks5-client --version; \
+    else \
+      echo "veil phantom (nym) not built (WITH_NYM=${WITH_NYM:-0}); pass --build-arg WITH_NYM=1 (with WITH_VEIL=1) to include it"; \
+    fi; \
+    rm -rf /opt/nym-staging
 
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
 # @playwright/mcp: the seeded browser MCP runs the playwright-mcp binary directly.
