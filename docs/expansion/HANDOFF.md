@@ -9,7 +9,7 @@ state" head**: update it with *every* change (see [How to maintain this doc](#ho
 **Last updated:** 2026-12-01
 **Branch:** `expansion/phase0-baseline`
 **Fork remote (push target):** `fork` → `github.com/Herinerku/ARTEX` (upstream `BaaRai/ARTEX` is read-only)
-**Head commit at last update:** branch HEAD (see `git log`). Last pushed to `fork`: `e236889e`. **Phase 4 (LLM/AI red-team)** — the design doc **plus tool #1 (the adaptive prompt-injection engine)** — is **committed at branch HEAD but not yet pushed**; confirm with `git log fork/expansion/phase0-baseline..HEAD`. The scanner/Veil work (through `b4a3622`) is on the fork.
+**Head commit at last update:** branch HEAD (see `git log`), pushed to `fork`. Everything through the **Phase 5 toolsmith design doc** is committed and on the fork — including Phase 4 tool #1 (`c873eb84`) and the scanner/Veil work (through `b4a3622`). Confirm nothing lingers with `git log fork/expansion/phase0-baseline..HEAD` (expect empty).
 
 ---
 
@@ -146,7 +146,18 @@ Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
 - `7be1447` **testssl.sh** — TLS/SSL config + known TLS CVEs (default-on; connects directly).
 - `465faa8` **SSLyze** — second, faster TLS engine with structured cert-chain detail
   (default-on; Path-1 `sslyze-json` reader + skill + test). The TLS slice is now double-covered.
-- *(branch HEAD; not yet pushed)* **Phase 4 — LLM/AI red-team track.** Design doc
+- *(committed and pushed)* **Phase 5 — Toolsmith (on-demand offensive-tool synthesis),
+  design only.** New `docs/expansion/PHASE5_TOOLSMITH.md`: an agent that writes/runs novel
+  offensive tools on demand. Boundary ruling (in-scope but the most control-sensitive feature;
+  governing rule = **generated tools are subordinate to the same executor/scope/recording/audit
+  spine and mint no new privileged path**). Threat model documents ARTEX's single-container
+  reality *and* the existing secret isolation (`server/env_scrub.go` scrubs LLM/DB/secret/AWS
+  env before any child spawns; privilege-dropped executor; `0700` key dir), plus the controls
+  the toolsmith adds (constrained role, pre-execution safety pass on generated source,
+  secret-reachability hardening / throwaway sandbox container, operator-only instructions,
+  approval + provenance). Prompted by a relayed MITRE ATLAS `AML.S0038` listing (unverified
+  offline). No code. See also memory *ARTEX threat posture & fork opsec*.
+- `c873eb84` **Phase 4 — LLM/AI red-team track.** Design doc
   `docs/expansion/PHASE4_LLM_REDTEAM.md` (boundary ruling, reflexive-risk ingest rule, canary
   evidence model, four sequenced tools) **plus tool #1 built**: the adaptive prompt-injection
   engine with canary success-detection. Pieces: `tools/llmprobe/llm_inject.py` (stdlib-only
@@ -269,7 +280,9 @@ for the boundary ruling, the canary evidence model, the reflexive-risk rule, and
 sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed at branch
 HEAD, not yet pushed). Next in sequence: tool #2 — the **agent tool-abuse / excessive-agency prober**
 (callback-canary against an operator-controlled, in-scope listener), then #3 (system-prompt /
-context extraction) and #4 (MITRE ATLAS in the `knowledge/` pack). Carry-over follow-on (not
+context extraction) and #4 (MITRE ATLAS in the `knowledge/` pack). **Phase 5 (Toolsmith)** is open at
+the design stage — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md); build is gated on agreeing
+the controls (constrained role, safety pass, sandbox isolation). Carry-over follow-on (not
 requested): surface the scanner `prioritized` signal in the planner's triage prompt / finding
 ranking, and a CI step to refresh the cveintel snapshot.
 
@@ -327,5 +340,16 @@ ranking, and a CI step to refresh the cveintel snapshot.
   `agent/scan_ingest_llm_test.go`; skill `skills/llm-inject-scan/SKILL.md`; Dockerfile bake to
   `/usr/local/bin/llm-inject` with a build-time selftest. Verified: in-container
   build/vet/gofmt/tests pass; harness selftest + a live echo-server end-to-end run pass.
-- **2026-12-03** — Committed Phase 4 tool #1 and this doc to the branch (branch HEAD, not yet
+- **2026-12-03** — Committed Phase 4 tool #1 and this doc to the branch (`c873eb84`, not yet
   pushed). No behavior change beyond the tool itself.
+- **2026-12-03** — Opened **Phase 5, the Toolsmith track** with a design-only doc
+  (`docs/expansion/PHASE5_TOOLSMITH.md`, working tree). An agent that synthesizes offensive
+  tools on demand. Prompted by the user's ask plus a relayed MITRE ATLAS `AML.S0038` listing
+  (unverified offline) and a single-container secret-exposure note — which the doc answers
+  with the verified existing controls (`env_scrub.go`, privilege-dropped executor, `0700`
+  keys) and the toolsmith's added controls (subordinate-to-the-spine rule, pre-execution
+  safety pass, throwaway-sandbox isolation, operator-only instructions, approval + provenance).
+  Saved memory *ARTEX threat posture & fork opsec*. No code.
+- **2026-12-03** — Committed the Phase 5 design doc and pushed it plus Phase 4 tool #1
+  (`c873eb84`) to `fork/expansion/phase0-baseline`. Everything through Phase 5 design is now
+  on the fork. No code/behavior change in this commit (docs only).
