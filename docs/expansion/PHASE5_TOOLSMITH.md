@@ -1,8 +1,9 @@
 # ARTEX Expansion — Phase 5: Toolsmith (on-demand offensive-tool synthesis) — design
 
-**Status:** design only — no code yet. This doc rules the capability against the boundary,
-fixes the isolation/evidence model, and sequences the build. Code follows only after the
-controls below are settled.
+**Status:** stage 1 built (the safety-gated runner `toolforge` + the `toolsmith` skill);
+the dispatched agent role, the separate-container sandbox, and provenance/promotion are not
+started. This doc rules the capability against the boundary, fixes the isolation/evidence
+model, and sequences the build.
 
 ## Why this track
 
@@ -116,14 +117,34 @@ container as exposed to whatever it attacks. (Carried into the ARTEX operator me
 
 ## Sequenced build (after the controls are agreed)
 
-1. **The role + loop, read-only-ish first.** Toolsmith role, narrow toolset, generate → run
-   through the gated executor → write result back as evidence-bound facts. No persistence.
-2. **The safety pass.** The pre-execution source check (deterministic rules + a classifier),
-   failing closed. Land before any generated code runs in anger.
-3. **Sandbox isolation.** The separate throwaway execution container/network for generated
-   tools (control #3), if the deployment supports it.
-4. **Provenance + opt-in promotion.** Engagement-scoping, tagging, and the reviewed-PR path to
-   bake a proven tool into the image.
+1. **The loop + the safety pass — BUILT (stage 1).** Rather than a brand-new planner-dispatched
+   role (a deep, risky change to the goals/planner/worker dispatch), stage 1 ships the toolsmith
+   as the ARTEX-native **CLI + skill** shape, so the worker *becomes* the toolsmith when it needs
+   one — with the mandatory safety pass enforced before any generated code runs:
+   - `tools/toolforge/toolforge.py` — the **safety-gated runner** (Python stdlib only, baked to
+     `/usr/local/bin/toolforge`). `toolforge check --file X` runs the pre-execution safety pass
+     (deterministic rules for the refused + spine-stripping categories: proxy/scope bypass,
+     secret access, sandbox escape, self-propagation, destruction, persistence, control
+     tampering), exit 0 = allow / 2 = reject-with-reasons. `toolforge run --file X -- args`
+     re-checks and executes **only if clean**, with a secret-scrubbed environment (the `*_PROXY`
+     vars preserved so the tool's HTTP still rides the recording proxy) and a timeout. Fails
+     closed; `--selftest` proves the rules offline and at image build.
+   - `skills/toolsmith/SKILL.md` — the workflow: synthesize into the work root → `toolforge
+     check` → fix rejects (never bypass) → `toolforge run` → turn output into verified
+     facts/findings; scope, the governing rule, and "backstop, not a sandbox" stated.
+   - `Dockerfile` bakes `toolforge` default-on with a build-time selftest.
+   This realizes the safety pass (originally sketched as stage 2) **together with** the loop, as
+   the design requires (no generated code runs ungated). The "specialized coding agent" is the
+   worker following the toolsmith skill with the forge enforcing the controls.
+2. **A dedicated dispatched role (deferred).** A true `toolsmith` agent role the planner routes
+   to (own prompt template + constrained `Tools()` + constructor in `agent/`, plus planner
+   dispatch) is the end-state; it is a larger, engine-level change held for its own increment.
+3. **Sandbox isolation (deferred).** The separate throwaway execution container/network for
+   generated tools (control #3). Today `toolforge run` relies on the existing egress guard +
+   privilege-dropped executor + the static safety pass; a dedicated sandbox container is the
+   next hardening step where the deployment supports it.
+4. **Provenance + opt-in promotion (deferred).** Engagement-scoping metadata, tagging, and the
+   reviewed-PR path to bake a proven tool into the image.
 
 ## Explicitly out / deferred
 

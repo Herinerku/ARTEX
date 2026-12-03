@@ -9,7 +9,7 @@ state" head**: update it with *every* change (see [How to maintain this doc](#ho
 **Last updated:** 2026-12-01
 **Branch:** `expansion/phase0-baseline`
 **Fork remote (push target):** `fork` → `github.com/Herinerku/ARTEX` (upstream `BaaRai/ARTEX` is read-only)
-**Head commit at last update:** branch HEAD (see `git log`), pushed to `fork`. Everything through the **Phase 5 toolsmith design doc** is committed and on the fork — including Phase 4 tool #1 (`c873eb84`) and the scanner/Veil work (through `b4a3622`). Confirm nothing lingers with `git log fork/expansion/phase0-baseline..HEAD` (expect empty).
+**Head commit at last update:** branch HEAD (see `git log`). Last pushed to `fork`: `bff2d59e` (Phase 5 design). **Phase 5 toolsmith stage 1** (`toolforge` safety-gated runner + `toolsmith` skill + Dockerfile bake) is **committed at branch HEAD but not yet pushed** — confirm with `git log fork/expansion/phase0-baseline..HEAD`. Everything earlier (Phase 4 tool #1 `c873eb84`, scanner/Veil through `b4a3622`) is on the fork.
 
 ---
 
@@ -146,8 +146,18 @@ Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
 - `7be1447` **testssl.sh** — TLS/SSL config + known TLS CVEs (default-on; connects directly).
 - `465faa8` **SSLyze** — second, faster TLS engine with structured cert-chain detail
   (default-on; Path-1 `sslyze-json` reader + skill + test). The TLS slice is now double-covered.
-- *(committed and pushed)* **Phase 5 — Toolsmith (on-demand offensive-tool synthesis),
-  design only.** New `docs/expansion/PHASE5_TOOLSMITH.md`: an agent that writes/runs novel
+- *(branch HEAD; not yet pushed)* **Phase 5 — Toolsmith stage 1 built: the safety-gated
+  runner.** `tools/toolforge/toolforge.py` (stdlib-only, baked to `/usr/local/bin/toolforge`):
+  `toolforge check` runs the pre-execution safety pass (refuses proxy/scope bypass, secret
+  access, sandbox escape, self-propagation, destruction, persistence, control tampering),
+  `toolforge run` executes a candidate **only if it passes**, with a secret-scrubbed env
+  (`*_PROXY` kept so the tool's HTTP still rides the recording proxy) and a timeout; fails
+  closed, `--selftest` at build. Skill `skills/toolsmith/SKILL.md` (synthesize → check → fix,
+  never bypass → run → verify). Dockerfile bake. Verified: host selftest + allow/reject/run
+  cases, `py_compile`, Dockerfile `--check`. Delivered as the CLI+skill shape (the worker
+  *becomes* the toolsmith) instead of a new dispatched role, which stays deferred.
+- *(committed and pushed, `bff2d59e`)* **Phase 5 — Toolsmith design doc.**
+  `docs/expansion/PHASE5_TOOLSMITH.md`: an agent that writes/runs novel
   offensive tools on demand. Boundary ruling (in-scope but the most control-sensitive feature;
   governing rule = **generated tools are subordinate to the same executor/scope/recording/audit
   spine and mint no new privileged path**). Threat model documents ARTEX's single-container
@@ -280,9 +290,11 @@ for the boundary ruling, the canary evidence model, the reflexive-risk rule, and
 sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed at branch
 HEAD, not yet pushed). Next in sequence: tool #2 — the **agent tool-abuse / excessive-agency prober**
 (callback-canary against an operator-controlled, in-scope listener), then #3 (system-prompt /
-context extraction) and #4 (MITRE ATLAS in the `knowledge/` pack). **Phase 5 (Toolsmith)** is open at
-the design stage — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md); build is gated on agreeing
-the controls (constrained role, safety pass, sandbox isolation). Carry-over follow-on (not
+context extraction) and #4 (MITRE ATLAS in the `knowledge/` pack). **Phase 5 (Toolsmith) stage 1 is built**
+(`toolforge` safety-gated runner + `toolsmith` skill; committed, not yet pushed) — see
+[`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Deferred Phase 5 increments: a dedicated
+planner-dispatched `toolsmith` role (engine-level), a separate throwaway sandbox container,
+and provenance/opt-in promotion. Carry-over follow-on (not
 requested): surface the scanner `prioritized` signal in the planner's triage prompt / finding
 ranking, and a CI step to refresh the cveintel snapshot.
 
@@ -353,3 +365,12 @@ ranking, and a CI step to refresh the cveintel snapshot.
 - **2026-12-03** — Committed the Phase 5 design doc and pushed it plus Phase 4 tool #1
   (`c873eb84`) to `fork/expansion/phase0-baseline`. Everything through Phase 5 design is now
   on the fork. No code/behavior change in this commit (docs only).
+- **2026-12-03** — Built **Phase 5 toolsmith stage 1** (working tree, uncommitted): the
+  safety-gated runner `tools/toolforge/toolforge.py` (pre-execution safety pass over generated
+  source + gated `run` with secret-scrubbed env; `--selftest`), the `skills/toolsmith/SKILL.md`
+  workflow, and the Dockerfile bake to `/usr/local/bin/toolforge`. Shipped as the CLI+skill
+  shape (worker-as-toolsmith); the dispatched role, sandbox container, and promotion are
+  deferred. Verified: host selftest + allow/reject/run cases + `py_compile` + Dockerfile
+  `--check`.
+- **2026-12-03** — Committed Phase 5 toolsmith stage 1 and this doc to the branch (branch
+  HEAD, not yet pushed).

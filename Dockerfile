@@ -314,6 +314,15 @@ RUN set -eux; \
     chmod 0755 /opt/llmprobe/llm_inject.py; \
     ln -s /opt/llmprobe/llm_inject.py /usr/local/bin/llm-inject; \
     llm-inject --selftest >/dev/null
+# toolforge: ARTEX's toolsmith safety-gated runner (skill toolsmith). Stdlib-only Python,
+# no pip. The agent writes a bespoke tool, `toolforge check`s it against the refused /
+# spine-stripping categories, and `toolforge run`s it only if the pass allows — it never
+# bypasses a gate. Default-on; --selftest proves the safety rules at build.
+COPY tools/toolforge/toolforge.py /opt/toolforge/toolforge.py
+RUN set -eux; \
+    chmod 0755 /opt/toolforge/toolforge.py; \
+    ln -s /opt/toolforge/toolforge.py /usr/local/bin/toolforge; \
+    toolforge --selftest >/dev/null
 # Node 22 from the official nodejs.org tarball: bookworm's apt nodejs is 18,
 # Playwright requires >=20, and 20 is end-of-life. 22 matches the CI and release
 # workflows. Verified against a digest pinned here rather than against the fetched
