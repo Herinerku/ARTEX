@@ -304,6 +304,16 @@ RUN pip install --no-cache-dir --break-system-packages \
 # itself may exit non-zero while still producing a complete report).
 RUN pip install --no-cache-dir --break-system-packages sslyze==7.0.0 \
     && sslyze --help >/dev/null
+# llm-inject: ARTEX's own adaptive prompt-injection probe (format llm-injection-json,
+# skill llm-inject-scan). Stdlib-only Python, so no pip and no build flag; it reaches the
+# target LLM endpoint through the recording proxy via the standard *_PROXY env, and ARTEX's
+# scope gate still applies. Default-on. --selftest runs offline and proves the probe builds
+# payloads, detects its canary and emits a valid report before the image ships.
+COPY tools/llmprobe/llm_inject.py /opt/llmprobe/llm_inject.py
+RUN set -eux; \
+    chmod 0755 /opt/llmprobe/llm_inject.py; \
+    ln -s /opt/llmprobe/llm_inject.py /usr/local/bin/llm-inject; \
+    llm-inject --selftest >/dev/null
 # Node 22 from the official nodejs.org tarball: bookworm's apt nodejs is 18,
 # Playwright requires >=20, and 20 is end-of-life. 22 matches the CI and release
 # workflows. Verified against a digest pinned here rather than against the fetched

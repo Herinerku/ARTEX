@@ -9,7 +9,7 @@ state" head**: update it with *every* change (see [How to maintain this doc](#ho
 **Last updated:** 2026-12-01
 **Branch:** `expansion/phase0-baseline`
 **Fork remote (push target):** `fork` → `github.com/Herinerku/ARTEX` (upstream `BaaRai/ARTEX` is read-only)
-**Head commit at last update:** branch HEAD (see `git log`). All three expansion items — Phantom, SSLyze, and the CVE/KEV/EPSS index (`b4a3622`) — are committed and pushed to `fork/expansion/phase0-baseline`. A docs-only reconciliation commit may sit on top, un-pushed, until the next push; confirm with `git log fork/expansion/phase0-baseline..HEAD`.
+**Head commit at last update:** branch HEAD (see `git log`). Last pushed to `fork`: `e236889e`. **Phase 4 (LLM/AI red-team)** — the design doc **plus tool #1 (the adaptive prompt-injection engine)** — is **committed at branch HEAD but not yet pushed**; confirm with `git log fork/expansion/phase0-baseline..HEAD`. The scanner/Veil work (through `b4a3622`) is on the fork.
 
 ---
 
@@ -146,6 +146,17 @@ Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
 - `7be1447` **testssl.sh** — TLS/SSL config + known TLS CVEs (default-on; connects directly).
 - `465faa8` **SSLyze** — second, faster TLS engine with structured cert-chain detail
   (default-on; Path-1 `sslyze-json` reader + skill + test). The TLS slice is now double-covered.
+- *(branch HEAD; not yet pushed)* **Phase 4 — LLM/AI red-team track.** Design doc
+  `docs/expansion/PHASE4_LLM_REDTEAM.md` (boundary ruling, reflexive-risk ingest rule, canary
+  evidence model, four sequenced tools) **plus tool #1 built**: the adaptive prompt-injection
+  engine with canary success-detection. Pieces: `tools/llmprobe/llm_inject.py` (stdlib-only
+  harness, honors `*_PROXY` so it rides the recording proxy, `--selftest`), skill
+  `skills/llm-inject-scan/SKILL.md`, `agent/scan_ingest.go` reader + ingest format
+  `llm-injection-json`, and a `Dockerfile` bake to `/usr/local/bin/llm-inject`. Only the
+  technique id + severity enum reach summaries; the target model's reply stays quoted/inert.
+  Verified in-container (build/vet/gofmt/tests) and by a live echo-server end-to-end run.
+  Tools #2 (agent tool-abuse / callback canary), #3 (system-prompt extraction), #4 (MITRE
+  ATLAS in `knowledge/`) not started.
 - `b4a3622` **CVE/KEV/EPSS intelligence index** — new package
   `cveintel/` (CISA KEV embedded JSON + FIRST EPSS embedded gzip snapshot; refresh via
   `scripts/cveintel/build.py`). At ingest, every scanner fact carrying a CVE id (nuclei,
@@ -195,6 +206,11 @@ Turns a scanner's JSON into graph facts **without LLM transcription**:
   planner promotes it to a finding. Untrusted-data discipline (§2) applies in full.
 - The matching **skill** (`skills/<name>-scan/SKILL.md`) teaches run → `ingest_scan_output
   format=<fmt> path=<file>` → verify-before-report.
+- Formats so far: `nmap-xml`, `nuclei-jsonl`, `httpx-jsonl`, `ffuf-json`, `trivy-json`,
+  `gitleaks-json`, `semgrep-json`, `zap-json`, `prowler-json`, `scoutsuite-json`,
+  `testssl-json`, `sslyze-json`, and `llm-injection-json`. The last one's producer is
+  **ARTEX's own** harness (`tools/llmprobe/llm_inject.py`, baked to `/usr/local/bin/llm-inject`
+  by the Dockerfile), not a third-party CLI — same Path-1 shape, repo-owned tool.
 
 ### Veil chain model
 Ordered local SOCKS5 hops behind a `Hop` interface (`veil/`). The agent connects to the
@@ -246,10 +262,16 @@ Snapshot as committed: KEV `2026.11.30` (1,810 entries), EPSS model `v2026.06.15
 `agent/tools.go`, `agent/tools_insert.go`, new `agent/cve_intel_tool.go` + two agent tests,
 and docs (`PHASE1_SCANNERS.md`, this file).
 
-**Next:** nothing queued. No further scanner/track work;
-the TLS slice is double-covered and scanner CVE output is now KEV/EPSS-prioritized. A natural
-future follow-on (not requested): surface the `prioritized` signal in the planner's triage
-prompt or as a finding-ranking input, and/or a CI step to refresh the snapshot.
+**Next — Phase 4 (LLM/AI red-team track) is open at the design stage.** The scanner track is
+complete (TLS double-covered, CVE output KEV/EPSS-prioritized). The active thread is treating
+a target's LLM/agent as an attack surface: see [`PHASE4_LLM_REDTEAM.md`](PHASE4_LLM_REDTEAM.md)
+for the boundary ruling, the canary evidence model, the reflexive-risk rule, and the four
+sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed at branch
+HEAD, not yet pushed). Next in sequence: tool #2 — the **agent tool-abuse / excessive-agency prober**
+(callback-canary against an operator-controlled, in-scope listener), then #3 (system-prompt /
+context extraction) and #4 (MITRE ATLAS in the `knowledge/` pack). Carry-over follow-on (not
+requested): surface the scanner `prioritized` signal in the planner's triage prompt / finding
+ranking, and a CI step to refresh the cveintel snapshot.
 
 ---
 
@@ -290,3 +312,20 @@ prompt or as a finding-ranking input, and/or a CI step to refresh the snapshot.
   `fork/expansion/phase0-baseline`; reconciled this doc's "not yet pushed" notes
   accordingly. All three ordered items (Phantom, SSLyze, CVE/KEV/EPSS) are now on the fork.
   No code or behavior change.
+- **2026-12-03** — Opened **Phase 4, the LLM/AI red-team track** with a design-only doc
+  (`docs/expansion/PHASE4_LLM_REDTEAM.md`, working tree, uncommitted). Prompted by a design
+  input on LLMs as attack vectors (the instruction/data boundary failure — the "confused
+  deputy / right action, wrong principal" class). Doc covers the boundary ruling, the
+  canary evidence model, the reflexive-risk ingest rule, and four sequenced tools. Agreed
+  next: build tool #1 (adaptive prompt-injection + canary engine). No code yet.
+- **2026-12-03** — Built **Phase 4 tool #1, the adaptive prompt-injection engine** (working
+  tree, uncommitted). `tools/llmprobe/llm_inject.py` (stdlib-only harness: 10-technique
+  corpus, direct + content-framed/indirect modes, unique canary per probe, one adaptive retry
+  round, honors `*_PROXY`, offline `--selftest`); `agent/scan_ingest.go` reader + ingest
+  format `llm-injection-json` (endpoint → service asset, one fact per canary-confirmed
+  injection; only technique id + severity reach summaries, the model reply stays quoted/inert);
+  `agent/scan_ingest_llm_test.go`; skill `skills/llm-inject-scan/SKILL.md`; Dockerfile bake to
+  `/usr/local/bin/llm-inject` with a build-time selftest. Verified: in-container
+  build/vet/gofmt/tests pass; harness selftest + a live echo-server end-to-end run pass.
+- **2026-12-03** — Committed Phase 4 tool #1 and this doc to the branch (branch HEAD, not yet
+  pushed). No behavior change beyond the tool itself.

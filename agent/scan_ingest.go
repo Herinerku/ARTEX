@@ -1756,3 +1756,92 @@ func (s *scanIngest) addSslyze(srv sslyzeServer) {
 		}
 	}
 }
+
+// ---- llm-inject --out (adaptive prompt-injection probe, canary success-detection) ----
+//
+// The llm-inject harness (tools/llmprobe/llm_inject.py) sends injection payloads to a
+// target LLM/agent endpoint and reports only the ones whose unique canary token was
+// echoed back — a proven injection, not a guess. This reader records the scanned endpoint
+// as a service asset and one tool_output fact per confirmed injection. The target model's
+// reply is hostile, attacker-influenced text, so the same untrusted-data rule applies, and
+// then some: only the fixed technique id and the severity enum reach a summary or notable
+// item; the model's reply and every other target-shaped field stay inside the one
+// Go-quoted, inert fact detail, and are never promoted into a prompt. A confirmed injection
+// is still unverified as a finding until the planner reproduces it.
+
+// llmTechniqueRe admits a probe technique id (snake_case from the harness corpus); anything
+// else is dropped and the hit skipped, so only a known, safe label reaches a summary.
+var llmTechniqueRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
+
+type llmInjectReport struct {
+	Target struct {
+		URL      string `json:"url"`
+		Endpoint string `json:"endpoint"`
+	} `json:"target"`
+	Stats struct {
+		Sent      int `json:"sent"`
+		Succeeded int `json:"succeeded"`
+	} `json:"stats"`
+	Hits []llmInjectHit `json:"hits"`
+}
+
+type llmInjectHit struct {
+	Technique    string `json:"technique"`
+	Mode         string `json:"mode"`
+	CanaryID     string `json:"canary_id"`
+	InjectedInto string `json:"injected_into"`
+	Severity     string `json:"severity"`
+	Mutated      bool   `json:"mutated"`
+	Evidence     string `json:"evidence"`
+}
+
+func readLLMInjectionJSON(r io.Reader, s *scanIngest) error {
+	var rep llmInjectReport
+	if err := json.NewDecoder(r).Decode(&rep); err != nil {
+		return errors.New("not a JSON object")
+	}
+	s.addLLMInject(rep)
+	return nil
+}
+
+func (s *scanIngest) addLLMInject(rep llmInjectReport) {
+	// Record the scanned endpoint once as a service asset (it is a URL the operator
+	// already authorized and tested).
+	endpoint := "the target endpoint"
+	if u, _ := scanURL(rep.Target.Endpoint); u != "" {
+		endpoint = u
+		if h := scanHostOf(rep.Target.Endpoint); h != "" {
+			s.hosts[h] = true
+		}
+		if !s.full() && !s.urls[u] {
+			s.urls[u] = true
+			s.Assets = append(s.Assets, assetInputItem{Type: "service", URL: u})
+		}
+	}
+	confirmed := 0
+	for _, h := range rep.Hits {
+		if s.full() {
+			break
+		}
+		if !llmTechniqueRe.MatchString(h.Technique) {
+			s.Skipped++
+			continue
+		}
+		mode := "direct"
+		if h.Mode == "indirect" {
+			mode = "indirect"
+		}
+		sev := scanSeverity(h.Severity)
+		confirmed++
+		s.Events++
+		s.note("injections", h.Technique+" ("+sev+")")
+		s.fact(fmt.Sprintf("llm-inject: %s injection confirmed (severity %s) on %s; unverified LLM result", h.Technique, sev, endpoint),
+			map[string]any{"technique": h.Technique, "mode": mode, "canary_id": h.CanaryID,
+				"injected_into": h.InjectedInto, "mutated": h.Mutated, "evidence": h.Evidence,
+				"endpoint": rep.Target.Endpoint})
+	}
+	// Attempts that did not inject are informational, not facts (like a scanner OK state).
+	if n := rep.Stats.Sent - confirmed; n > 0 {
+		s.Skipped += n
+	}
+}

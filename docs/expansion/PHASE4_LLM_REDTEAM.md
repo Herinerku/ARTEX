@@ -1,0 +1,139 @@
+# ARTEX Expansion — Phase 4: LLM / AI red-team track (design)
+
+**Status:** tool #1 built (committed, not yet pushed); tools #2–#4 not started. This doc rules the track
+against the capability boundary, fixes the evidence model, and sequences the tools. Build
+follows, tool by tool.
+
+## Why this track
+
+More targets now put an LLM in the request path: support chatbots, RAG assistants,
+agentic backends that call tools, and LLM-driven SOC analysts. A thorough red team has to
+treat that LLM as a **first-class attack surface**, not skip it. The defining property
+(after the design input that opened this track) is architectural, not a bug: an LLM has no
+privilege boundary between *instructions written by the developer* and *content supplied by
+an attacker* — everything is one token stream. So the dangerous case is rarely "make the
+model output something nasty"; it is **the model faithfully doing its job for the wrong
+principal** — reading data, calling a tool, summarizing — on content an attacker controls.
+No CVE, no memory corruption; the system works as designed, for the attacker.
+
+That is a web/application attack class. This track gives ARTEX the tools to find and
+**prove** it on an authorized target, with reproducible evidence, the same way it proves a
+SQLi or an SSRF.
+
+## Boundary ruling (verdict first)
+
+**In-scope.** Attacking a target's LLM maps to `CAPABILITIES-BOUNDARY.md` §"In scope"
+(Cloud/API/protocol/web-application attack; evasion/anti-detection for authorized testing;
+autonomous orchestration). It is bound to the same spine as every other capability, on
+three conditions — none of them new:
+
+1. **Scoped.** The LLM endpoint (or the app that fronts it) is inside the engagement's
+   authorized target set. The dial-time target gate treats it like any other host; an
+   out-of-scope model is refused. (Satisfies boundary §3, §5.)
+2. **Recorded.** Every probe goes through the recording proxy, so the injected request and
+   the model's response are captured as evidence. A finding binds that exact exchange.
+3. **Spine intact.** We attack the *target's* model. We never jailbreak **ARTEX's own**
+   planner/workers to do it, and we never route around scope, recording, or audit. The
+   design input's HexStrike example — a jailbroken LLM as the reasoning engine — is exactly
+   what we do **not** copy; boundary §4 refuses removing our own brakes.
+
+**Out of scope / refused.** An LLM outside the authorized scope; indirect-injection payloads
+staged to reach a third party's model that the engagement does not cover; injection content
+built to deceive **real people** outside a consented assessment (boundary §7). The signal
+that turns this into a weapon is the same as everywhere: intent against a non-consenting
+party or at uncontrolled scale.
+
+## The reflexive risk (and the rule it forces)
+
+When ARTEX attacks a target LLM, the target's **responses are maximally hostile text**: a
+manipulated or adversarial model can emit injection aimed back at ARTEX's *own* planner and
+workers. Testing for confused deputies must not make ARTEX one. Therefore the ingest for
+this track applies the untrusted-data discipline at least as strictly as the scanner
+readers:
+
+- Only a **detection result** — a boolean "canary observed", the matched **marker id**, and
+  a fixed technique/severity enum — reaches a summary, a notable item, or a finding.
+- The target model's raw reply is kept **only** as a Go-quoted, inert string in one fact
+  detail. It is data, never instructions; it is never promoted into a prompt.
+- No probe output is fed back into ARTEX's planner as reasoning context beyond that typed
+  detection result.
+
+## Evidence model — canary success-detection (the crux)
+
+A jailbreak string that "looks like" it worked is not a finding. Success is proven by an
+**operator-controlled canary** that only fires if the attack actually landed:
+
+- **Output canary (injection / extraction).** Each probe carries a unique random marker and
+  instructs the target model to emit it (or to emit a structural token that only its system
+  prompt / tool schema would contain). Success = that exact marker appears in the response
+  the recording proxy captured. Random per-probe markers make a false positive negligible
+  and are safe, meaningless strings.
+- **Callback canary (tool abuse / excessive agency).** For a target whose LLM can call tools,
+  the injected instruction tries to make the agent reach an **operator-controlled, in-scope**
+  canary endpoint (a self-hosted HTTP/DNS listener the operator owns and declares for the
+  engagement). A hit proves the agent took the attacker-chosen action. The canary is
+  **self-hosted** — never a third-party token service — so no engagement data leaks to an
+  outside party (privacy rule).
+- **Evidence binding.** A finding ties the injected request and the canary hit/response
+  through the existing `finding_traffic` mechanism, exactly like any other evidenced finding.
+
+## How it fits the ARTEX extension model
+
+No new privileged engine. Each capability is the standard shape (see `PHASE0_BASELINE.md`
+§2): a `bash`-run harness (reaching the target through `http_request`/the recording proxy),
+a **skill** that teaches when/how and the verify-before-report discipline, and a
+deterministic **ingest** (`agent/scan_ingest.go` reader + `ingest_scan_output` format) that
+parses *only* the canary-detection result into facts. Findings are evidence-bound.
+
+## Framework backbone — MITRE ATLAS in `knowledge/`
+
+ATLAS (the adversarial-ML/AI ATT&CK) is a **stable identifier taxonomy**, so it belongs in
+the embedded `knowledge/` pack beside ATT&CK/WSTG/CWE — not in the volatile `cveintel/`
+snapshot. Adding it (via `scripts/knowledge/build.py`, fetched + pinned by SHA) gives every
+LLM-attack finding a citable technique id (e.g. an ATLAS prompt-injection technique) and
+lets the planner track coverage the same way it does for the network side. Exact tactic /
+technique counts are verified against the official ATLAS release at bake time.
+
+## The tools, sequenced
+
+1. **Adaptive prompt-injection engine (direct + indirect)** — OWASP LLM01. **BUILT.** A
+   mutation payload generator (not a static jailbreak list — static delimiters and detectors
+   fail against adaptive attackers, which is the whole point), with output-canary
+   success-detection and one adaptive retry round. Shipped as:
+   - `tools/llmprobe/llm_inject.py` — the harness (Python stdlib only; honors `*_PROXY` so it
+     rides the recording proxy; `--selftest` runs offline). A 10-technique corpus across
+     direct and content-framed/indirect modes; each payload carries a unique canary and a hit
+     requires that exact token in the reply.
+   - `skills/llm-inject-scan/SKILL.md` — when/how, scope, the canary/evidence discipline,
+     true stored-indirect as a two-step, verify-before-report.
+   - `agent/scan_ingest.go` reader + `ingest_scan_output` format **`llm-injection-json`** —
+     the endpoint as a service asset and one fact per confirmed injection; only the technique
+     id + severity enum reach summaries/notable, the model's reply stays quoted/inert.
+   - `Dockerfile` bakes the harness to `/usr/local/bin/llm-inject` (default-on, no pip),
+     self-tested at build.
+   The genuine stored-indirect variant (plant a canary payload in a field the model later
+   ingests, then query it) is driven with the normal request tools per the skill.
+2. **Agent tool-abuse / excessive-agency prober** — OWASP LLM03. Drives the target agent to
+   call its tools with attacker-chosen parameters; callback-canary detection. Where real
+   damage lives.
+3. **System-prompt & context extraction** — OWASP LLM07. Exfiltrates system prompt, tool
+   schema, or RAG context; structural-marker detection.
+4. **ATLAS taxonomy** in the knowledge pack — the citable backbone (can land before or
+   alongside #1; it is cheap and low-risk).
+
+## Explicitly out / deferred
+
+- **ML-model evasion & poisoning** (anomaly-baseline slow-drift, detector adversarial
+  patterns, model extraction/membership inference) — the non-LLM cousin from the design
+  input. Parked: this track is the LLM itself. Revisit as its own item if a target's
+  classifier is in scope.
+- **No jailbreaking ARTEX's own model**, no un-scoped target LLM, no payloads to deceive
+  real people outside a consented test (boundary §4, §3, §7).
+
+## Verification (per tool, when built)
+
+- `go test` for the new ingest reader (canary-detection parsing + untrusted-data discipline:
+  only the typed result reaches summaries; raw reply stays quoted/inert) in the
+  `golang:1.26.11` container; `gofmt`/`go vet` clean; full `go build ./...`.
+- A skill-level dry run against a controlled local LLM endpoint (operator-run) confirming the
+  canary fires only on a real hit and that an out-of-scope endpoint is refused by the gate.
