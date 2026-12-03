@@ -9,7 +9,7 @@ state" head**: update it with *every* change (see [How to maintain this doc](#ho
 **Last updated:** 2026-12-01
 **Branch:** `expansion/phase0-baseline`
 **Fork remote (push target):** `fork` → `github.com/Herinerku/ARTEX` (upstream `BaaRai/ARTEX` is read-only)
-**Head commit at last update:** branch HEAD is the CVE/KEV/EPSS commit (item 3; see `git log`). Last pushed to `fork`: `d9e460f` (this doc) — the item-3 commit is **committed but not yet pushed**; confirm with `git log fork/expansion/phase0-baseline..HEAD`.
+**Head commit at last update:** branch HEAD (see `git log`). All three expansion items — Phantom, SSLyze, and the CVE/KEV/EPSS index (`b4a3622`) — are committed and pushed to `fork/expansion/phase0-baseline`. A docs-only reconciliation commit may sit on top, un-pushed, until the next push; confirm with `git log fork/expansion/phase0-baseline..HEAD`.
 
 ---
 
@@ -146,7 +146,7 @@ Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
 - `7be1447` **testssl.sh** — TLS/SSL config + known TLS CVEs (default-on; connects directly).
 - `465faa8` **SSLyze** — second, faster TLS engine with structured cert-chain detail
   (default-on; Path-1 `sslyze-json` reader + skill + test). The TLS slice is now double-covered.
-- **CVE/KEV/EPSS intelligence index** *(branch HEAD; not yet pushed)* — new package
+- `b4a3622` **CVE/KEV/EPSS intelligence index** — new package
   `cveintel/` (CISA KEV embedded JSON + FIRST EPSS embedded gzip snapshot; refresh via
   `scripts/cveintel/build.py`). At ingest, every scanner fact carrying a CVE id (nuclei,
   trivy, testssl, sslyze) is annotated with its KEV/EPSS standing and the known-exploited /
@@ -231,11 +231,11 @@ on the already-built `build` stage. Same idea as `WITH_ZAP` / `WITH_CLOUD` / `WI
 
 ## 5. Current state & what's next
 
-**Pushed to `fork/expansion/phase0-baseline`:** everything through `d9e460f` (incl. Phantom,
-SSLyze, and this handoff doc). The user's ordered plan: (1) Phantom ✅, (2) SSLyze ✅,
-(3) CVE/KEV/EPSS index ✅ *(committed at branch HEAD; not yet pushed)*.
+**Pushed to `fork/expansion/phase0-baseline`:** everything through `b4a3622` (Phantom,
+SSLyze, the handoff doc, and the CVE/KEV/EPSS index). The user's ordered plan: (1) Phantom ✅,
+(2) SSLyze ✅, (3) CVE/KEV/EPSS index ✅ — all committed and pushed.
 
-**Item 3 — CVE/KEV/EPSS intelligence index — DONE (committed at branch HEAD, not yet pushed).** Design chosen: embed a
+**Item 3 — CVE/KEV/EPSS intelligence index — DONE (committed and pushed, `b4a3622`).** Design chosen: embed a
 dated KEV+EPSS snapshot (user picked "embed compressed snapshot" over a pre-seeded file, so
 it is fully offline); enrich at **ingest** (fact detail + `notable.prioritized`) plus a
 read-only `cve_intel` tool. Verified in the `golang:1.26.11` container: full `go build ./...`
@@ -246,7 +246,7 @@ Snapshot as committed: KEV `2026.11.30` (1,810 entries), EPSS model `v2026.06.15
 `agent/tools.go`, `agent/tools_insert.go`, new `agent/cve_intel_tool.go` + two agent tests,
 and docs (`PHASE1_SCANNERS.md`, this file).
 
-**Next:** commit + push item 3 when the user asks. No further scanner/track work is queued;
+**Next:** nothing queued. No further scanner/track work;
 the TLS slice is double-covered and scanner CVE output is now KEV/EPSS-prioritized. A natural
 future follow-on (not requested): surface the `prioritized` signal in the planner's triage
 prompt or as a finding-ranking input, and/or a CI step to refresh the snapshot.
@@ -286,3 +286,7 @@ prompt or as a finding-ranking input, and/or a CI step to refresh the snapshot.
   tool sets. No Dockerfile change (snapshot is `go:embed`-compiled, offline by construction).
   Verified in-container: full build, vet, gofmt, and the new tests all pass. See §4 (CVE
   prioritization layer) and `cveintel/README.md`.
+- **2026-12-03** — Committed item 3 as `b4a3622` and pushed it to
+  `fork/expansion/phase0-baseline`; reconciled this doc's "not yet pushed" notes
+  accordingly. All three ordered items (Phantom, SSLyze, CVE/KEV/EPSS) are now on the fork.
+  No code or behavior change.
