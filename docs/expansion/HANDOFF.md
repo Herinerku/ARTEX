@@ -9,7 +9,7 @@ state" head**: update it with *every* change (see [How to maintain this doc](#ho
 **Last updated:** 2026-12-01
 **Branch:** `expansion/phase0-baseline`
 **Fork remote (push target):** `fork` → `github.com/Herinerku/ARTEX` (upstream `BaaRai/ARTEX` is read-only)
-**Head commit at last update:** branch HEAD (see `git log`). Last pushed to `fork`: `e06a185c` (Phase 5 toolsmith stage 1 — `toolforge` safety-gated runner + `toolsmith` skill + Dockerfile bake). Confirm the branch is in sync with `git log fork/expansion/phase0-baseline..HEAD` (empty = in sync). Everything earlier (Phase 5 design `bff2d59e`, Phase 4 tool #1 `c873eb84`, scanner/Veil through `b4a3622`) is on the fork.
+**Head / push state (authoritative — do not pin a literal hash here, it only goes stale):** the branch tip is whatever `git log -1` shows; confirm the fork is in sync with `git log fork/expansion/phase0-baseline..HEAD` (empty output = in sync, which is the normal state — every commit in §7's change log was pushed on its dated line). The newest work lands at the top of §3 and the bottom of §7; read those, not a hash here, for what the tip contains.
 
 ---
 
@@ -377,3 +377,8 @@ ranking, and a CI step to refresh the cveintel snapshot.
 - **2026-12-03** — Pushed `e06a185c` (Phase 5 toolsmith stage 1) to
   `fork/expansion/phase0-baseline`; reconciled this doc's "not yet pushed" notes (toolsmith
   stage 1 and Phase 4 tool #1 are both on the fork). No code/behavior change.
+- **2026-12-07** — Committed and pushed the handoff reconcile (`2a917ffc`). Then made the
+  header's push-state line **chase-proof**: it no longer pins a literal "last pushed" hash
+  (which went stale on every push); the branch tip is read from `git log` and fork-sync is
+  confirmed with `git log fork/..HEAD`. This dated change log remains the push history.
+  No code/behavior change.
