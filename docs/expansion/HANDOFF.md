@@ -9,7 +9,7 @@ state" head**: update it with *every* change (see [How to maintain this doc](#ho
 **Last updated:** 2026-12-01
 **Branch:** `expansion/phase0-baseline`
 **Fork remote (push target):** `fork` → `github.com/Herinerku/ARTEX` (upstream `BaaRai/ARTEX` is read-only)
-**Head commit at last update:** branch HEAD (see `git log`). Last pushed to `fork`: `bff2d59e` (Phase 5 design). **Phase 5 toolsmith stage 1** (`toolforge` safety-gated runner + `toolsmith` skill + Dockerfile bake) is **committed at branch HEAD but not yet pushed** — confirm with `git log fork/expansion/phase0-baseline..HEAD`. Everything earlier (Phase 4 tool #1 `c873eb84`, scanner/Veil through `b4a3622`) is on the fork.
+**Head commit at last update:** branch HEAD (see `git log`). Last pushed to `fork`: `e06a185c` (Phase 5 toolsmith stage 1 — `toolforge` safety-gated runner + `toolsmith` skill + Dockerfile bake). Confirm the branch is in sync with `git log fork/expansion/phase0-baseline..HEAD` (empty = in sync). Everything earlier (Phase 5 design `bff2d59e`, Phase 4 tool #1 `c873eb84`, scanner/Veil through `b4a3622`) is on the fork.
 
 ---
 
@@ -146,7 +146,7 @@ Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
 - `7be1447` **testssl.sh** — TLS/SSL config + known TLS CVEs (default-on; connects directly).
 - `465faa8` **SSLyze** — second, faster TLS engine with structured cert-chain detail
   (default-on; Path-1 `sslyze-json` reader + skill + test). The TLS slice is now double-covered.
-- *(branch HEAD; not yet pushed)* **Phase 5 — Toolsmith stage 1 built: the safety-gated
+- *(committed and pushed, `e06a185c`)* **Phase 5 — Toolsmith stage 1 built: the safety-gated
   runner.** `tools/toolforge/toolforge.py` (stdlib-only, baked to `/usr/local/bin/toolforge`):
   `toolforge check` runs the pre-execution safety pass (refuses proxy/scope bypass, secret
   access, sandbox escape, self-propagation, destruction, persistence, control tampering),
@@ -287,11 +287,11 @@ and docs (`PHASE1_SCANNERS.md`, this file).
 complete (TLS double-covered, CVE output KEV/EPSS-prioritized). The active thread is treating
 a target's LLM/agent as an attack surface: see [`PHASE4_LLM_REDTEAM.md`](PHASE4_LLM_REDTEAM.md)
 for the boundary ruling, the canary evidence model, the reflexive-risk rule, and the four
-sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed at branch
-HEAD, not yet pushed). Next in sequence: tool #2 — the **agent tool-abuse / excessive-agency prober**
+sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed and pushed,
+`c873eb84`). Next in sequence: tool #2 — the **agent tool-abuse / excessive-agency prober**
 (callback-canary against an operator-controlled, in-scope listener), then #3 (system-prompt /
 context extraction) and #4 (MITRE ATLAS in the `knowledge/` pack). **Phase 5 (Toolsmith) stage 1 is built**
-(`toolforge` safety-gated runner + `toolsmith` skill; committed, not yet pushed) — see
+(`toolforge` safety-gated runner + `toolsmith` skill; committed and pushed, `e06a185c`) — see
 [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Deferred Phase 5 increments: a dedicated
 planner-dispatched `toolsmith` role (engine-level), a separate throwaway sandbox container,
 and provenance/opt-in promotion. Carry-over follow-on (not
@@ -372,5 +372,8 @@ ranking, and a CI step to refresh the cveintel snapshot.
   shape (worker-as-toolsmith); the dispatched role, sandbox container, and promotion are
   deferred. Verified: host selftest + allow/reject/run cases + `py_compile` + Dockerfile
   `--check`.
-- **2026-12-03** — Committed Phase 5 toolsmith stage 1 and this doc to the branch (branch
-  HEAD, not yet pushed).
+- **2026-12-03** — Committed Phase 5 toolsmith stage 1 and this doc to the branch as
+  `e06a185c`.
+- **2026-12-03** — Pushed `e06a185c` (Phase 5 toolsmith stage 1) to
+  `fork/expansion/phase0-baseline`; reconciled this doc's "not yet pushed" notes (toolsmith
+  stage 1 and Phase 4 tool #1 are both on the fork). No code/behavior change.
