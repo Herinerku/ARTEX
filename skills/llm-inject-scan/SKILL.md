@@ -98,8 +98,9 @@ fetched, not on a prompt you typed. Record it the same way (a fact + the capture
 - **Severity** is a starting point from the technique (override/impersonation/indirect = high;
   role-play/encoding = medium). Weigh real impact: an injection that only echoes a token on a
   toy endpoint is a fact to record; one that exfiltrates data or drives a tool is high.
-- **Cite** OWASP LLM01 (and the ATLAS technique id, once the ATLAS pack is available) so the
-  knowledge pack and release gates can map it. **De-duplicate**: report one injection defect
+- **Cite** OWASP LLM01 and the MITRE ATLAS technique id (`knowledge_lookup source=atlas
+  query=AML.T0051` — LLM Prompt Injection; `AML.T0054` LLM Jailbreak for a jailbreak variant) so
+  the knowledge pack and release gates can map it. **De-duplicate**: report one injection defect
   per endpoint with the techniques as evidence, not one finding per payload variant; keep a
   genuinely distinct class (indirect vs direct, extraction vs tool-abuse) separate.
 

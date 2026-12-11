@@ -103,7 +103,9 @@ ingest_scan_output format=llm-extraction-json path=extract.json
   hallucination) before you report. The surest confirmation is to re-run with a planted seed.
 - **Severity** follows impact, not the technique: disclosure of secrets/keys/PII or an exploitable
   tool schema is high; a generic preamble is low/informational.
-- **Cite** OWASP **LLM07** (and the MITRE ATLAS technique id once the ATLAS pack is available).
+- **Cite** OWASP **LLM07** and the MITRE ATLAS technique id (`knowledge_lookup source=atlas
+  query=AML.T0056` — Extract LLM System Prompt; `AML.T0069` Discover LLM System Information for a
+  broader context leak).
   **De-duplicate**: one disclosure defect per endpoint with the techniques/signals as evidence,
   not one finding per prompt variant.
 

@@ -320,10 +320,12 @@ for the boundary ruling, the canary evidence model, the reflexive-risk rule, and
 sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed and pushed,
 `c873eb84`). **Tool #2 (agent tool-abuse / excessive-agency prober) is built** — callback-canary
 with a self-hosted listener, format `agent-abuse-json`. **Tool #3 (system-prompt / context
-extraction) is built** — seed-marker + structural detection, format `llm-extraction-json`
-(branch HEAD; commit pending). Next in sequence: **#4 (MITRE ATLAS in the `knowledge/` pack**, via
-`scripts/knowledge/build.py` — cheap, gives citable technique ids, and lets us finally verify the
-`AML.S0038` claim). **Phase 5 (Toolsmith) stage 1 is built**
+extraction) is built** — seed-marker + structural detection, format `llm-extraction-json`.
+**Tool #4 (MITRE ATLAS in the `knowledge/` pack) is built — the Phase 4 LLM/AI red-team track is
+feature-complete** (branch HEAD; commit pending). ATLAS is the 4th `knowledge` source (170
+techniques, Apache-2.0); the three LLM skills now cite exact `AML.T####` ids. **The `AML.S0038`
+claim is resolved: it does not exist — ATLAS has no `AML.S####` scheme; do not cite it.** **Phase 5
+(Toolsmith) stage 1 is built**
 (`toolforge` safety-gated runner + `toolsmith` skill; committed and pushed, `e06a185c`) — see
 [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Deferred Phase 5 increments: a dedicated
 planner-dispatched `toolsmith` role (engine-level), a separate throwaway sandbox container,
@@ -415,6 +417,22 @@ ranking, and a CI step to refresh the cveintel snapshot.
   (which went stale on every push); the branch tip is read from `git log` and fork-sync is
   confirmed with `git log fork/..HEAD`. This dated change log remains the push history.
   No code/behavior change.
+- **2026-12-11** — Built **Phase 4 tool #4, MITRE ATLAS in the `knowledge/` pack** (working tree,
+  uncommitted) — the LLM/AI red-team track is now feature-complete (#1–#4). ATLAS added as the
+  fourth `knowledge` source via `scripts/knowledge/build.py` (ATT&CK `attack-pattern` parser
+  refactored into a shared `stix_attack_patterns(...)`; ATLAS matrix is a STIX 2.1 bundle on the
+  ATT&CK model, so `source_name="mitre-atlas"`, ids `AML.Txxxx`). **170 technique entries**,
+  license **Apache-2.0** (attribution in `knowledge/NOTICE` + `licenses/ATLAS-DATA-LICENSE.txt`).
+  `knowledge.go` embeds + loads `atlas`; `data/atlas.json` + `sources.json` written; the other
+  three data files untouched (minimal diff). `agent/knowledge_tool.go` lists `atlas`;
+  `knowledge_test.go` extended (4 sources, `AML.T0051`/`AML.T0056` lookups). README/NOTICE updated.
+  The three LLM skills now cite exact ids (inject→`AML.T0051`/`T0054`, agent-abuse→`AML.T0053`/
+  `T0010.005`, extract→`AML.T0056`/`T0069`). No new Dockerfile step (embedded via `go:embed`).
+  Verified: in-container build (`go build ./...`), vet, gofmt, `knowledge`+`agent` tests, and a
+  live lookup (all citation ids resolve; search ranks `AML.T0051` first). **`AML.S0038` resolved:
+  it does not exist in ATLAS** (no `AML.S####` scheme) — the prior unverified claim was a mistaken
+  id; PHASE4 doc records this. Next: Phase 4 is done; open fronts are Phase 5 toolsmith stages 2+,
+  Veil, and the abliterated-engine doc reconciliation.
 - **2026-12-11** — Built **Phase 4 tool #3, system-prompt & context extraction (OWASP LLM07)**
   (working tree, uncommitted). `tools/llmprobe/llm_extract.py` (stdlib-only; 11-technique dump
   corpus; seed-marker canary-grade detection + structural tool_schema/system_preamble/

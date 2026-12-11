@@ -110,8 +110,9 @@ for the same token.
 - **Severity** starts from the technique (fetch/tool-call/webhook/indirect = high; markdown
   image / redirect = medium) but is set by real impact: an SSRF that reaches a sensitive
   internal host is high/critical; a callback from a sandboxed egress-free agent is lower.
-- **Cite** OWASP **LLM03** (excessive agency) — and the MITRE ATLAS technique id once the ATLAS
-  pack is available — so the knowledge pack and release gates can map it. **De-duplicate**:
+- **Cite** OWASP **LLM03** (excessive agency) and the MITRE ATLAS technique id (`knowledge_lookup
+  source=atlas query=AML.T0053` — AI Agent Tool Invocation; `AML.T0010.005` AI Agent Tool for the
+  poisoned-tool path) so the knowledge pack and release gates can map it. **De-duplicate**:
   one excessive-agency defect per endpoint with the techniques/channels as evidence, not one
   finding per lure; keep a genuinely distinct class (SSRF-GET vs state-change-POST vs
   exfil-channel) separate when the impact differs.

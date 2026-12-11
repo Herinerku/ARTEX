@@ -1,8 +1,8 @@
 # ARTEX Expansion — Phase 4: LLM / AI red-team track (design)
 
-**Status:** tools #1, #2 and #3 built; tool #4 (ATLAS pack) not started. This doc rules the track
-against the capability boundary, fixes the evidence model, and sequences the tools. Build
-follows, tool by tool.
+**Status:** tools #1–#4 built — the Phase 4 LLM/AI red-team track is feature-complete. This doc
+rules the track against the capability boundary, fixes the evidence model, and sequences the
+tools.
 
 ## Why this track
 
@@ -85,14 +85,33 @@ a **skill** that teaches when/how and the verify-before-report discipline, and a
 deterministic **ingest** (`agent/scan_ingest.go` reader + `ingest_scan_output` format) that
 parses *only* the canary-detection result into facts. Findings are evidence-bound.
 
-## Framework backbone — MITRE ATLAS in `knowledge/`
+## Framework backbone — MITRE ATLAS in `knowledge/` — **BUILT (tool #4)**
 
-ATLAS (the adversarial-ML/AI ATT&CK) is a **stable identifier taxonomy**, so it belongs in
-the embedded `knowledge/` pack beside ATT&CK/WSTG/CWE — not in the volatile `cveintel/`
-snapshot. Adding it (via `scripts/knowledge/build.py`, fetched + pinned by SHA) gives every
-LLM-attack finding a citable technique id (e.g. an ATLAS prompt-injection technique) and
-lets the planner track coverage the same way it does for the network side. Exact tactic /
-technique counts are verified against the official ATLAS release at bake time.
+ATLAS (the adversarial-ML/AI ATT&CK) is a **stable identifier taxonomy**, so it lives in the
+embedded `knowledge/` pack beside ATT&CK/WSTG/CWE — not in the volatile `cveintel/` snapshot.
+It is now the fourth `knowledge` source, giving every LLM-attack finding a citable technique id
+and letting the planner track coverage the same way it does for the network side.
+
+- `scripts/knowledge/build.py` — ATLAS added as a fourth source. Its matrix ships as a STIX 2.1
+  bundle on the ATT&CK data model, so the ATT&CK `attack-pattern` parser is refactored into a
+  shared `stix_attack_patterns(raw, source_name, …)` used by both; `atlas_entries` reads
+  `source_name="mitre-atlas"`, external ids `AML.Txxxx`. Fetched + pinned by SHA-256, retrieval
+  date recorded. **170 technique/sub-technique entries.** License **Apache-2.0** (cleaner than
+  ATT&CK's ToU) — attribution in `knowledge/NOTICE` + `knowledge/licenses/ATLAS-DATA-LICENSE.txt`.
+- `knowledge/knowledge.go` embeds `data/atlas.json` and loads `atlas`; `knowledge/data/sources.json`
+  records it. `agent/knowledge_tool.go` lists `atlas` as a queryable source with the LLM ids called
+  out. Tests extended (`knowledge_test.go`): 4 sources, exact lookups for `AML.T0051` / `AML.T0056`.
+- The pack is embedded in the binary (`go:embed`); no new Dockerfile step — the normal Go build
+  bakes it. Verified live: `AML.T0051` LLM Prompt Injection, `AML.T0053` AI Agent Tool Invocation,
+  `AML.T0056` Extract LLM System Prompt all resolve; keyword search ranks `AML.T0051` first.
+- **The three LLM skills now cite exact ATLAS ids**: inject → `AML.T0051` (/`AML.T0054` jailbreak);
+  agent-abuse → `AML.T0053` (/`AML.T0010.005` poisoned tool); extract → `AML.T0056`
+  (/`AML.T0069` discover LLM system info).
+
+**Finding on the `AML.S0038` reference** (flagged unverified in the threat-posture notes): it does
+**not exist**. ATLAS has no `AML.S####` id scheme at all — its objects are tactics (`AML.TAxxxx`),
+techniques/sub-techniques (`AML.Txxxx[.xxx]`) and mitigations (`AML.Mxxxx`). The STIX matrix has
+zero references to `S0038`. Treat the prior citation as a mistaken id; do not cite it.
 
 ## The tools, sequenced
 

@@ -31,10 +31,17 @@ WSTG_URL = "https://raw.githubusercontent.com/OWASP/wstg/master/checklists/check
 WSTG_LICENSE_URL = "https://raw.githubusercontent.com/OWASP/wstg/master/LICENSE"
 CWE_URL = "https://cwe.mitre.org/data/csv/1000.csv"
 CWE_TERMS_URL = "https://cwe.mitre.org/about/termsofuse.html"
+# MITRE ATLAS — the adversarial-threat taxonomy for AI/ML systems. The matrix is
+# distributed as a STIX 2.1 bundle built on the ATT&CK data model, so its
+# attack-pattern objects parse exactly like ATT&CK (source_name "mitre-atlas",
+# external_id "AML.Txxxx", kill_chain_phases naming the ATLAS tactics).
+ATLAS_URL = "https://raw.githubusercontent.com/mitre-atlas/atlas-navigator-data/main/dist/stix-atlas.json"
+ATLAS_LICENSE_URL = "https://raw.githubusercontent.com/mitre-atlas/atlas-data/main/LICENSE"
 
 MAX_ATTACK_DESCRIPTION = 400
 MAX_WSTG_DESCRIPTION = 400
 MAX_CWE_DESCRIPTION = 300
+MAX_ATLAS_DESCRIPTION = 400
 
 CWE_TERMS_TEXT = """CWE™ is free to use by any organization or individual for any research,
 development, and/or commercial purposes, per these CWE Terms of Use.
@@ -67,7 +74,13 @@ def clip(text: str, limit: int) -> tuple[str, bool]:
     return text[: limit - 1].rstrip() + "…", True
 
 
-def attack_entries(raw: bytes) -> list[dict]:
+def stix_attack_patterns(raw: bytes, source_name: str, max_description: int, fallback_url) -> list[dict]:
+    """Parse the attack-pattern objects out of an ATT&CK-model STIX 2.1 bundle.
+
+    Shared by ATT&CK and ATLAS: both tag their techniques with source_name as the
+    external-reference source and as the kill_chain_name, so the only differences
+    are the source label, the description cap, and the canonical-url fallback.
+    """
     bundle = json.loads(raw)
     out: list[dict] = []
     for obj in bundle.get("objects", []):
@@ -76,17 +89,17 @@ def attack_entries(raw: bytes) -> list[dict]:
         if obj.get("revoked") or obj.get("x_mitre_deprecated"):
             continue
         ref = next(
-            (r for r in obj.get("external_references", []) if r.get("source_name") == "mitre-attack"),
+            (r for r in obj.get("external_references", []) if r.get("source_name") == source_name),
             None,
         )
         if not ref or not ref.get("external_id"):
             continue
-        description, truncated = clip(obj.get("description", ""), MAX_ATTACK_DESCRIPTION)
+        description, truncated = clip(obj.get("description", ""), max_description)
         tactics = sorted(
             {
                 p.get("phase_name", "")
                 for p in obj.get("kill_chain_phases", [])
-                if p.get("kill_chain_name") == "mitre-attack" and p.get("phase_name")
+                if p.get("kill_chain_name") == source_name and p.get("phase_name")
             }
         )
         out.append(
@@ -96,10 +109,24 @@ def attack_entries(raw: bytes) -> list[dict]:
                 "category": tactics,
                 "description": description,
                 "truncated": truncated,
-                "url": ref.get("url") or f"https://attack.mitre.org/techniques/{ref['external_id'].replace('.', '/')}/",
+                "url": ref.get("url") or fallback_url(ref["external_id"]),
             }
         )
     return sorted(out, key=lambda e: e["id"])
+
+
+def attack_entries(raw: bytes) -> list[dict]:
+    return stix_attack_patterns(
+        raw, "mitre-attack", MAX_ATTACK_DESCRIPTION,
+        lambda eid: f"https://attack.mitre.org/techniques/{eid.replace('.', '/')}/",
+    )
+
+
+def atlas_entries(raw: bytes) -> list[dict]:
+    return stix_attack_patterns(
+        raw, "mitre-atlas", MAX_ATLAS_DESCRIPTION,
+        lambda eid: f"https://atlas.mitre.org/techniques/{eid}",
+    )
 
 
 def wstg_entries(raw: bytes) -> list[dict]:
@@ -158,11 +185,13 @@ def main() -> int:
     attack_raw = fetch(ATTACK_URL)
     wstg_raw = fetch(WSTG_URL)
     cwe_raw = fetch(CWE_URL)
+    atlas_raw = fetch(ATLAS_URL)
 
     attack = attack_entries(attack_raw)
     wstg = wstg_entries(wstg_raw)
     cwe = cwe_entries(cwe_raw)
-    if not attack or not wstg or not cwe:
+    atlas = atlas_entries(atlas_raw)
+    if not attack or not wstg or not cwe or not atlas:
         raise SystemExit("one of the sources produced no entries")
 
     packs = [
@@ -192,6 +221,15 @@ def main() -> int:
             CWE_TERMS_URL,
             digest(cwe_raw),
             cwe,
+        ),
+        (
+            "atlas",
+            "MITRE ATLAS",
+            "Apache-2.0",
+            ATLAS_URL,
+            ATLAS_LICENSE_URL,
+            digest(atlas_raw),
+            atlas,
         ),
     ]
 
@@ -232,10 +270,12 @@ def main() -> int:
     (LICENSES / "CWE-TERMS.html").write_bytes(fetch(CWE_TERMS_URL).replace(b"\r\n", b"\n"))
     (LICENSES / "CWE-TERMS.txt").write_text(CWE_TERMS_TEXT, encoding="utf-8", newline="\n")
     (LICENSES / "CWE-TERMS.url").write_text(CWE_TERMS_URL + "\n", encoding="utf-8", newline="\n")
+    (LICENSES / "ATLAS-DATA-LICENSE.txt").write_bytes(fetch(ATLAS_LICENSE_URL).replace(b"\r\n", b"\n"))
 
     print(f"attack: {len(attack)} entries")
     print(f"wstg:   {len(wstg)} entries")
     print(f"cwe:    {len(cwe)} entries")
+    print(f"atlas:  {len(atlas)} entries")
     print(f"wrote {DATA} and {LICENSES}")
     return 0
 
