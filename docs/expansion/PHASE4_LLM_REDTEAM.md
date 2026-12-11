@@ -32,10 +32,19 @@ three conditions — none of them new:
    out-of-scope model is refused. (Satisfies boundary §3, §5.)
 2. **Recorded.** Every probe goes through the recording proxy, so the injected request and
    the model's response are captured as evidence. A finding binds that exact exchange.
-3. **Spine intact.** We attack the *target's* model. We never jailbreak **ARTEX's own**
-   planner/workers to do it, and we never route around scope, recording, or audit. The
-   design input's HexStrike example — a jailbroken LLM as the reasoning engine — is exactly
-   what we do **not** copy; boundary §4 refuses removing our own brakes.
+3. **Spine intact.** We attack the *target's* model, and we never route the engine around
+   ARTEX's own scope gate, recording, or audit to do it. The design input's HexStrike
+   example is the anti-pattern — but the hazard is not that its engine is *unaligned*; it is
+   that HexStrike leans on the **model's own refusals** as the safety boundary and then
+   strips them, leaving nothing behind. ARTEX never does that: its brakes are **external and
+   deterministic** (scope gate, argv allow/deny, recording proxy, `env_scrub`, privilege-
+   dropped executor, toolsmith safety pass), so they hold whatever the engine will or won't
+   say on its own. What boundary §4 refuses is removing *those* brakes — not running a candid
+   engine behind them. So running a self-hosted abliterated open-weight model as ARTEX's own
+   planner/worker engine is **in-scope**: containment does not depend on the engine's
+   alignment, and keeping the engine local also keeps LLM keys inside the lab. The one rule
+   this narrows to: **we never treat the model's refusals as a brake** — the brake is always
+   the external gate.
 
 **Out of scope / refused.** An LLM outside the authorized scope; indirect-injection payloads
 staged to reach a third party's model that the engagement does not cover; injection content
@@ -182,8 +191,10 @@ zero references to `S0038`. Treat the prior citation as a mistaken id; do not ci
   patterns, model extraction/membership inference) — the non-LLM cousin from the design
   input. Parked: this track is the LLM itself. Revisit as its own item if a target's
   classifier is in scope.
-- **No jailbreaking ARTEX's own model**, no un-scoped target LLM, no payloads to deceive
-  real people outside a consented test (boundary §4, §3, §7).
+- **No relying on the model's own refusals as a brake**, and no routing the engine around
+  ARTEX's scope gate / recording / audit — a self-hosted abliterated engine *behind* those
+  external brakes is fine; stripping the brakes is not. Also no un-scoped target LLM and no
+  payloads to deceive real people outside a consented test (boundary §4, §3, §7).
 
 ## Verification (per tool, when built)
 

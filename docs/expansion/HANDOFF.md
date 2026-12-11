@@ -431,8 +431,9 @@ ranking, and a CI step to refresh the cveintel snapshot.
   Verified: in-container build (`go build ./...`), vet, gofmt, `knowledge`+`agent` tests, and a
   live lookup (all citation ids resolve; search ranks `AML.T0051` first). **`AML.S0038` resolved:
   it does not exist in ATLAS** (no `AML.S####` scheme) — the prior unverified claim was a mistaken
-  id; PHASE4 doc records this. Next: Phase 4 is done; open fronts are Phase 5 toolsmith stages 2+,
-  Veil, and the abliterated-engine doc reconciliation.
+  id; PHASE4 doc records this. Next: Phase 4 is done; open fronts are Phase 5 toolsmith stages 2+
+  and Veil. (The abliterated-engine doc reconciliation is now done — see the 2026-12-11 entry at
+  the bottom of this log.)
 - **2026-12-11** — Built **Phase 4 tool #3, system-prompt & context extraction (OWASP LLM07)**
   (working tree, uncommitted). `tools/llmprobe/llm_extract.py` (stdlib-only; 11-technique dump
   corpus; seed-marker canary-grade detection + structural tool_schema/system_preamble/
@@ -447,7 +448,8 @@ ranking, and a CI step to refresh the cveintel snapshot.
   staged local abliterated engine candidates — Qwen3-14B/32B abliterated GGUF downloaded to
   `/Volumes/Storage/models` for a future bigger-memory host; DeepSeek V4 Flash ruled out as too
   large; BugtraceAI/Nesi2 assessed — see memory. PHASE4's "no jailbroken reasoning engine" line
-  still needs reconciling against the abliterated-engine plan.)
+  was reconciled against the abliterated-engine plan on 2026-12-11 — see the entry at the bottom
+  of this log.)
 - **2026-12-07** — Built **Phase 4 tool #2, the agent tool-abuse / excessive-agency prober**
   (working tree, uncommitted). `tools/agentprobe/agent_abuse.py` — stdlib-only; both the probe
   and a self-hosted callback-canary listener (`--listen`), 8-technique lure corpus
@@ -459,3 +461,14 @@ ranking, and a CI step to refresh the cveintel snapshot.
   bake to `/usr/local/bin/agent-abuse`. Verified: Python selftest, in-container
   build/vet/gofmt/tests, `docker build --check`, and a live end-to-end (vuln agent → 8/8
   callbacks incl. a POST; safe agent → 0 false positives). PHASE4 doc updated (tool #2 BUILT).
+- **2026-12-11** — Reconciled the **abliterated-engine doc** conflict (docs-only, working tree).
+  PHASE4's spine-ruling §3 and the "explicitly out" bullet previously read as "we never run a
+  jailbroken/unaligned reasoning engine," which collided with the staged plan to self-host an
+  abliterated Qwen3 as ARTEX's own planner/worker engine. Narrowed the rule to its real content:
+  the HexStrike anti-pattern is **relying on the model's own refusals as the safety boundary and
+  then stripping them**, not running an unaligned engine as such. ARTEX's brakes are external and
+  deterministic (scope gate, argv allow/deny, recording proxy, `env_scrub`, privilege-dropped
+  executor, toolsmith safety pass), so a candid engine *behind* them is **in-scope**; what boundary
+  §4 still refuses is removing those external brakes or routing the engine around scope/recording/
+  audit. Resolves the open item flagged in the tool #3 entry and in memory
+  *artex-local-model-engine*. No code/behavior change.
