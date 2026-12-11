@@ -298,8 +298,9 @@ on the already-built `build` stage. Same idea as `WITH_ZAP` / `WITH_CLOUD` / `WI
 
 ## 5. Current state & what's next
 
-**Pushed to `fork/expansion/phase0-baseline`:** everything through `b4a3622` (Phantom,
-SSLyze, the handoff doc, and the CVE/KEV/EPSS index). The user's ordered plan: (1) Phantom ✅,
+**Pushed to `fork/expansion/phase0-baseline`:** everything through `b851a953` (through the
+CVE/KEV/EPSS index at `b4a3622`, the Phase 4 LLM/AI red-team track, the abliterated-engine
+reconcile, and Phase 5 toolsmith stage 2). The user's ordered plan: (1) Phantom ✅,
 (2) SSLyze ✅, (3) CVE/KEV/EPSS index ✅ — all committed and pushed.
 
 **Item 3 — CVE/KEV/EPSS intelligence index — DONE (committed and pushed, `b4a3622`).** Design chosen: embed a
@@ -315,12 +316,15 @@ and docs (`PHASE1_SCANNERS.md`, this file).
 
 **Next — Phase 5 (Toolsmith) stage 3 (sandbox isolation) is the active thread.** Stage 1
 (`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`) and **stage 2 (the dispatched
-`toolsmith` agent role)** are built — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Stage 2
-added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
-**dispatch seam** that ARTEX lacked: `add_intent` now carries an optional `lane`, and the engine
-routes a `lane="toolsmith"` intent to the role (falling back to the worker when no toolsmith
-runtime is available). The remaining increments: **stage 3** — a separate throwaway sandbox
-container / network namespace for generated tools; **stage 4** — provenance + opt-in promotion.
+`toolsmith` agent role, committed and pushed as `b851a953`)** are done — see
+[`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Stage 2 added a new agent type
+(`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a **dispatch seam** that ARTEX
+lacked: `add_intent` now carries an optional `lane`, and the engine routes a `lane="toolsmith"`
+intent to the role (falling back to the worker when no toolsmith runtime is available). The
+remaining increments: **stage 3 (active)** — a separate throwaway sandbox container / network
+namespace for generated tools, so a synthesized tool can only reach the network through the
+same egress gate but runs with its own filesystem/process isolation; **stage 4** — provenance +
+opt-in promotion. The live operator-run dry-run (per PHASE5 §Verification) is still pending.
 Veil (operator-egress anonymity) remains a parallel open front, not started.
 
 **Done and on the fork — Phase 4 (LLM/AI red-team track) is feature-complete.** The scanner
@@ -500,5 +504,5 @@ snapshot.
   ./db/` green, and the new toolsmith/seed tests green. The only failing `./server/` tests are the
   six pre-existing `isolation_*AsRoot` exec-permission self-tests (confirmed identical on a stashed
   clean HEAD — a colima bind-mount/exec gotcha, unrelated to this change). PHASE5 doc updated
-  (stage 2 → BUILT). Next: stage 3 (sandbox container). Live dry-run (operator-run) still pending
-  per PHASE5 §Verification.
+  (stage 2 → BUILT). Committed and pushed to the fork as `b851a953`. Next: stage 3 (sandbox
+  container). Live dry-run (operator-run) still pending per PHASE5 §Verification.
