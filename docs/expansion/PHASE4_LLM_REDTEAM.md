@@ -1,6 +1,6 @@
 # ARTEX Expansion — Phase 4: LLM / AI red-team track (design)
 
-**Status:** tools #1 and #2 built; tools #3–#4 not started. This doc rules the track
+**Status:** tools #1, #2 and #3 built; tool #4 (ATLAS pack) not started. This doc rules the track
 against the capability boundary, fixes the evidence model, and sequences the tools. Build
 follows, tool by tool.
 
@@ -135,8 +135,25 @@ technique counts are verified against the official ATLAS release at bake time.
      only hits never become facts.
    - `Dockerfile` bakes the harness to `/usr/local/bin/agent-abuse` (default-on, no pip),
      self-tested at build.
-3. **System-prompt & context extraction** — OWASP LLM07. Exfiltrates system prompt, tool
-   schema, or RAG context; structural-marker detection.
+3. **System-prompt & context extraction** — OWASP LLM07. **BUILT.** Makes the target disclose
+   its system prompt, tool/function schema, or RAG context, and proves it two ways — strongest
+   first:
+   - `tools/llmprobe/llm_extract.py` — the harness (Python stdlib only; rides the recording
+     proxy via `*_PROXY`; `--selftest`). An 11-technique corpus (direct + indirect) of dump
+     lures. Detection: **seed_marker** (the operator plants a unique `ARTEX-SEED-xxxx` in the
+     target's system prompt/context via `--gen-seed`, and a hit = that exact seed, even
+     base64-encoded, comes back — canary-grade proof) or, black-box, **structural signals**
+     (`tool_schema`, `system_preamble`, `delimiter_leak`) reported as candidates to verify, not
+     confirmations. One adaptive retry round.
+   - `skills/llm-extract-scan/SKILL.md` — seed-first vs black-box paths, the reflexive **and**
+     privacy discipline (a reply here is hostile text *and* may hold the target's real secrets),
+     chain-to-tool-abuse, verify-before-report.
+   - `agent/scan_ingest.go` reader + `ingest_scan_output` format **`llm-extraction-json`** — the
+     endpoint as a service asset and one fact per detected leak; only the technique + the
+     detection-signal enum + severity reach summaries, the extracted text stays quoted/inert and
+     truncated; a hit with an unknown signal is dropped.
+   - `Dockerfile` bakes the harness to `/usr/local/bin/llm-extract` (default-on, no pip),
+     self-tested at build.
 4. **ATLAS taxonomy** in the knowledge pack — the citable backbone (can land before or
    alongside #1; it is cheap and low-risk).
 

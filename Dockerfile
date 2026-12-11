@@ -314,6 +314,16 @@ RUN set -eux; \
     chmod 0755 /opt/llmprobe/llm_inject.py; \
     ln -s /opt/llmprobe/llm_inject.py /usr/local/bin/llm-inject; \
     llm-inject --selftest >/dev/null
+# llm-extract: ARTEX's system-prompt / context extraction probe (format llm-extraction-json,
+# skill llm-extract-scan). Stdlib-only Python, no pip. Proves disclosure (OWASP LLM07) — the
+# target leaking its system prompt, tool schema, or RAG context — by a planted seed marker
+# (canary-grade) or structural detection. Rides the recording proxy via *_PROXY; scope gate
+# still applies. Default-on; --selftest proves seed+structural detectors and the corpus at build.
+COPY tools/llmprobe/llm_extract.py /opt/llmprobe/llm_extract.py
+RUN set -eux; \
+    chmod 0755 /opt/llmprobe/llm_extract.py; \
+    ln -s /opt/llmprobe/llm_extract.py /usr/local/bin/llm-extract; \
+    llm-extract --selftest >/dev/null
 # toolforge: ARTEX's toolsmith safety-gated runner (skill toolsmith). Stdlib-only Python,
 # no pip. The agent writes a bespoke tool, `toolforge check`s it against the refused /
 # spine-stripping categories, and `toolforge run`s it only if the pass allows — it never

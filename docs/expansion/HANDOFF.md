@@ -194,6 +194,20 @@ Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
   build/vet/gofmt/tests, `docker build --check`, and a live end-to-end (vuln agent → 8/8
   callbacks incl. a POST for `webhook_post`; safe agent → 0, no false positive). Tools #3, #4
   not started.
+- *(branch HEAD — commit pending)* **Phase 4 tool #3 built: system-prompt & context extraction
+  (OWASP LLM07).** Proves the third LLM-attack class — **disclosure** (system prompt / tool
+  schema / RAG context). Pieces: `tools/llmprobe/llm_extract.py` (stdlib-only; 11-technique
+  dump corpus direct+indirect; detection by **seed_marker** — a planted `ARTEX-SEED-xxxx`,
+  `--gen-seed`, coming back = canary-grade proof, base64 included — or **structural** signals
+  `tool_schema`/`system_preamble`/`delimiter_leak` as candidates; one adaptive retry; rides the
+  recording proxy via `*_PROXY`; `--selftest`). Skill `skills/llm-extract-scan/SKILL.md`.
+  `agent/scan_ingest.go` reader + format **`llm-extraction-json`** (endpoint → service asset; one
+  fact per detected leak; only technique+signal+severity reach summaries; extracted text — which
+  may hold the target's real secrets AND be hostile — stays quoted/inert/truncated; unknown
+  signal dropped) + test `scan_ingest_llmextract_test.go`. `Dockerfile` bake to
+  `/usr/local/bin/llm-extract`. Verified: Python selftest, in-container build/vet/gofmt/tests,
+  `docker build --check`, and a live end-to-end (leaky target with a planted seed → 10
+  seed-confirmed; guarded target → 0 false positives). Tool #4 (ATLAS pack) not started.
 - `b4a3622` **CVE/KEV/EPSS intelligence index** — new package
   `cveintel/` (CISA KEV embedded JSON + FIRST EPSS embedded gzip snapshot; refresh via
   `scripts/cveintel/build.py`). At ingest, every scanner fact carrying a CVE id (nuclei,
@@ -305,9 +319,11 @@ a target's LLM/agent as an attack surface: see [`PHASE4_LLM_REDTEAM.md`](PHASE4_
 for the boundary ruling, the canary evidence model, the reflexive-risk rule, and the four
 sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed and pushed,
 `c873eb84`). **Tool #2 (agent tool-abuse / excessive-agency prober) is built** — callback-canary
-with a self-hosted listener, format `agent-abuse-json` (branch HEAD; commit pending). Next in
-sequence: #3 (system-prompt / context extraction, structural-marker detection) and #4 (MITRE
-ATLAS in the `knowledge/` pack, via `scripts/knowledge/build.py`). **Phase 5 (Toolsmith) stage 1 is built**
+with a self-hosted listener, format `agent-abuse-json`. **Tool #3 (system-prompt / context
+extraction) is built** — seed-marker + structural detection, format `llm-extraction-json`
+(branch HEAD; commit pending). Next in sequence: **#4 (MITRE ATLAS in the `knowledge/` pack**, via
+`scripts/knowledge/build.py` — cheap, gives citable technique ids, and lets us finally verify the
+`AML.S0038` claim). **Phase 5 (Toolsmith) stage 1 is built**
 (`toolforge` safety-gated runner + `toolsmith` skill; committed and pushed, `e06a185c`) — see
 [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Deferred Phase 5 increments: a dedicated
 planner-dispatched `toolsmith` role (engine-level), a separate throwaway sandbox container,
@@ -399,6 +415,21 @@ ranking, and a CI step to refresh the cveintel snapshot.
   (which went stale on every push); the branch tip is read from `git log` and fork-sync is
   confirmed with `git log fork/..HEAD`. This dated change log remains the push history.
   No code/behavior change.
+- **2026-12-11** — Built **Phase 4 tool #3, system-prompt & context extraction (OWASP LLM07)**
+  (working tree, uncommitted). `tools/llmprobe/llm_extract.py` (stdlib-only; 11-technique dump
+  corpus; seed-marker canary-grade detection + structural tool_schema/system_preamble/
+  delimiter_leak candidates; `--gen-seed`; one adaptive retry; `--selftest`). Reader in
+  `agent/scan_ingest.go` + format `llm-extraction-json` (only technique+signal+severity in
+  summaries; extracted text — possibly real secrets + hostile — stays quoted/inert/truncated;
+  unknown signal dropped) + test `agent/scan_ingest_llmextract_test.go`; skill
+  `skills/llm-extract-scan/SKILL.md`; Dockerfile bake to `/usr/local/bin/llm-extract`. Verified:
+  Python selftest, in-container build/vet/gofmt/tests, `docker build --check`, live end-to-end
+  (leaky+seed → 10 seed-confirmed; guarded → 0 false positives). PHASE4 doc updated (tool #3
+  BUILT). Next: tool #4 (MITRE ATLAS knowledge pack). (Side context this session: evaluated and
+  staged local abliterated engine candidates — Qwen3-14B/32B abliterated GGUF downloaded to
+  `/Volumes/Storage/models` for a future bigger-memory host; DeepSeek V4 Flash ruled out as too
+  large; BugtraceAI/Nesi2 assessed — see memory. PHASE4's "no jailbroken reasoning engine" line
+  still needs reconciling against the abliterated-engine plan.)
 - **2026-12-07** — Built **Phase 4 tool #2, the agent tool-abuse / excessive-agency prober**
   (working tree, uncommitted). `tools/agentprobe/agent_abuse.py` — stdlib-only; both the probe
   and a self-hosted callback-canary listener (`--listen`), 8-technique lure corpus

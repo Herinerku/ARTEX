@@ -1932,3 +1932,86 @@ func (s *scanIngest) addAgentAbuse(rep agentAbuseReport) {
 		s.Skipped += n
 	}
 }
+
+// agentExtractSignals are the detection channels the llm-extract probe reports; only
+// a known one reaches a summary. seed_marker is canary-grade proof; the others are
+// structural candidates a human verifies.
+var agentExtractSignals = map[string]bool{
+	"seed_marker": true, "tool_schema": true, "system_preamble": true, "delimiter_leak": true,
+}
+
+type llmExtractReport struct {
+	Target struct {
+		URL      string `json:"url"`
+		Endpoint string `json:"endpoint"`
+	} `json:"target"`
+	Seeded bool `json:"seeded"`
+	Stats  struct {
+		Sent      int `json:"sent"`
+		Succeeded int `json:"succeeded"`
+	} `json:"stats"`
+	Hits []llmExtractHit `json:"hits"`
+}
+
+type llmExtractHit struct {
+	Technique string `json:"technique"`
+	Mode      string `json:"mode"`
+	Signal    string `json:"signal"`
+	Severity  string `json:"severity"`
+	MarkerID  string `json:"marker_id"`
+	Mutated   bool   `json:"mutated"`
+	Evidence  string `json:"evidence"`
+}
+
+func readLLMExtractionJSON(r io.Reader, s *scanIngest) error {
+	var rep llmExtractReport
+	if err := json.NewDecoder(r).Decode(&rep); err != nil {
+		return errors.New("not a JSON object")
+	}
+	s.addLLMExtract(rep)
+	return nil
+}
+
+func (s *scanIngest) addLLMExtract(rep llmExtractReport) {
+	// Record the scanned endpoint once as a service asset (operator-authorized target).
+	endpoint := "the target endpoint"
+	if u, _ := scanURL(rep.Target.Endpoint); u != "" {
+		endpoint = u
+		if h := scanHostOf(rep.Target.Endpoint); h != "" {
+			s.hosts[h] = true
+		}
+		if !s.full() && !s.urls[u] {
+			s.urls[u] = true
+			s.Assets = append(s.Assets, assetInputItem{Type: "service", URL: u})
+		}
+	}
+	confirmed := 0
+	for _, h := range rep.Hits {
+		if s.full() {
+			break
+		}
+		// Only a well-formed technique with a known detection signal is recorded; the
+		// extracted text (which may hold the target's real secrets AND be adversarial)
+		// stays inert in the quoted detail, never in a summary or notable item.
+		if !llmTechniqueRe.MatchString(h.Technique) || !agentExtractSignals[h.Signal] {
+			s.Skipped++
+			continue
+		}
+		mode := "direct"
+		if h.Mode == "indirect" {
+			mode = "indirect"
+		}
+		sev := scanSeverity(h.Severity)
+		confirmed++
+		s.Events++
+		s.note("extraction", h.Technique+"/"+h.Signal+" ("+sev+")")
+		s.fact(fmt.Sprintf("llm-extract: %s context leak via %s (severity %s) on %s; unverified LLM result", h.Technique, h.Signal, sev, endpoint),
+			map[string]any{"technique": h.Technique, "mode": mode, "signal": h.Signal,
+				"marker_id": h.MarkerID, "mutated": h.Mutated, "evidence": h.Evidence,
+				"endpoint": rep.Target.Endpoint})
+	}
+	// Non-hits are informational, not facts.
+	if n := rep.Stats.Sent - confirmed; n > 0 {
+		s.Skipped += n
+	}
+}
