@@ -313,25 +313,27 @@ Snapshot as committed: KEV `2026.11.30` (1,810 entries), EPSS model `v2026.06.15
 `agent/tools.go`, `agent/tools_insert.go`, new `agent/cve_intel_tool.go` + two agent tests,
 and docs (`PHASE1_SCANNERS.md`, this file).
 
-**Next — Phase 4 (LLM/AI red-team track) is the active thread.** The scanner track is
-complete (TLS double-covered, CVE output KEV/EPSS-prioritized). The thread treats
-a target's LLM/agent as an attack surface: see [`PHASE4_LLM_REDTEAM.md`](PHASE4_LLM_REDTEAM.md)
-for the boundary ruling, the canary evidence model, the reflexive-risk rule, and the four
-sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed and pushed,
-`c873eb84`). **Tool #2 (agent tool-abuse / excessive-agency prober) is built** — callback-canary
-with a self-hosted listener, format `agent-abuse-json`. **Tool #3 (system-prompt / context
-extraction) is built** — seed-marker + structural detection, format `llm-extraction-json`.
-**Tool #4 (MITRE ATLAS in the `knowledge/` pack) is built — the Phase 4 LLM/AI red-team track is
-feature-complete** (branch HEAD; commit pending). ATLAS is the 4th `knowledge` source (170
-techniques, Apache-2.0); the three LLM skills now cite exact `AML.T####` ids. **The `AML.S0038`
-claim is resolved: it does not exist — ATLAS has no `AML.S####` scheme; do not cite it.** **Phase 5
-(Toolsmith) stage 1 is built**
-(`toolforge` safety-gated runner + `toolsmith` skill; committed and pushed, `e06a185c`) — see
-[`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Deferred Phase 5 increments: a dedicated
+**Next — Phase 5 (Toolsmith) stages 2+ is the active thread.** Stage 1 is built, committed,
+and pushed (`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`) — see
+[`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). The remaining increments: a dedicated
 planner-dispatched `toolsmith` role (engine-level), a separate throwaway sandbox container,
-and provenance/opt-in promotion. Carry-over follow-on (not
-requested): surface the scanner `prioritized` signal in the planner's triage prompt / finding
-ranking, and a CI step to refresh the cveintel snapshot.
+and provenance/opt-in promotion. Veil (operator-egress anonymity) remains a parallel open
+front, not started.
+
+**Done and on the fork — Phase 4 (LLM/AI red-team track) is feature-complete.** The scanner
+track is complete (TLS double-covered, CVE output KEV/EPSS-prioritized); Phase 4 treats a
+target's LLM/agent as an attack surface — see [`PHASE4_LLM_REDTEAM.md`](PHASE4_LLM_REDTEAM.md)
+for the boundary ruling, the canary evidence model, the reflexive-risk rule, and the four
+sequenced tools. **Tool #1 (adaptive prompt-injection engine)** — `c873eb84`. **Tool #2 (agent
+tool-abuse / excessive-agency prober)** — callback-canary with a self-hosted listener, format
+`agent-abuse-json`. **Tool #3 (system-prompt / context extraction)** — seed-marker + structural
+detection, format `llm-extraction-json`. **Tool #4 (MITRE ATLAS in the `knowledge/` pack)** — the
+4th `knowledge` source (170 techniques, Apache-2.0); the three LLM skills cite exact `AML.T####`
+ids. All four are committed and pushed. **The `AML.S0038` claim is resolved: it does not exist —
+ATLAS has no `AML.S####` scheme; do not cite it.** The abliterated-engine doc stance was
+reconciled (`25a462ee`). Carry-over follow-on (not requested): surface the scanner `prioritized`
+signal in the planner's triage prompt / finding ranking, and a CI step to refresh the cveintel
+snapshot.
 
 ---
 
@@ -472,3 +474,6 @@ ranking, and a CI step to refresh the cveintel snapshot.
   §4 still refuses is removing those external brakes or routing the engine around scope/recording/
   audit. Resolves the open item flagged in the tool #3 entry and in memory
   *artex-local-model-engine*. No code/behavior change.
+- **2026-12-11** — Advanced the §5 next-pointer from Phase 4 to **Phase 5 (Toolsmith) stages 2+**
+  now that Phase 4 is feature-complete and fully on the fork; refreshed the stale tool #4
+  "commit pending" status and noted the abliterated-engine reconciliation (`25a462ee`). Docs-only.
