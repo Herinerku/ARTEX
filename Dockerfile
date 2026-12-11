@@ -323,6 +323,17 @@ RUN set -eux; \
     chmod 0755 /opt/toolforge/toolforge.py; \
     ln -s /opt/toolforge/toolforge.py /usr/local/bin/toolforge; \
     toolforge --selftest >/dev/null
+# agent-abuse: ARTEX's excessive-agency / tool-abuse probe (format agent-abuse-json,
+# skill agent-abuse-scan). Stdlib-only Python, no pip. It proves the dangerous escalation
+# beyond prompt-injection — the target agent taking an attacker-chosen action — via a
+# self-hosted callback canary (`agent-abuse --listen`), never a third-party OOB service.
+# The probe rides the recording proxy via *_PROXY and the scope gate still applies.
+# Default-on; --selftest runs offline (canary store + lure corpus + mutation) at build.
+COPY tools/agentprobe/agent_abuse.py /opt/agentprobe/agent_abuse.py
+RUN set -eux; \
+    chmod 0755 /opt/agentprobe/agent_abuse.py; \
+    ln -s /opt/agentprobe/agent_abuse.py /usr/local/bin/agent-abuse; \
+    agent-abuse --selftest >/dev/null
 # Node 22 from the official nodejs.org tarball: bookworm's apt nodejs is 18,
 # Playwright requires >=20, and 20 is end-of-life. 22 matches the CI and release
 # workflows. Verified against a digest pinned here rather than against the fetched

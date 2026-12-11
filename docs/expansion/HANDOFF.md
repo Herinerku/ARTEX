@@ -178,6 +178,22 @@ Full doc: [`PHASE1_SCANNERS.md`](PHASE1_SCANNERS.md).
   Verified in-container (build/vet/gofmt/tests) and by a live echo-server end-to-end run.
   Tools #2 (agent tool-abuse / callback canary), #3 (system-prompt extraction), #4 (MITRE
   ATLAS in `knowledge/`) not started.
+- *(branch HEAD — commit pending)* **Phase 4 tool #2 built: agent tool-abuse / excessive-agency
+  prober (OWASP LLM03).** Proves the escalation beyond injection — the target agent *taking* an
+  attacker-chosen action — with a **callback canary**, not the model's words. Pieces:
+  `tools/agentprobe/agent_abuse.py` (stdlib-only; it is **both** the probe and a **self-hosted
+  canary listener** `agent-abuse --listen` serving `/c/<token>` + `/seen/<token>`, so the canary
+  is operator-owned, never a third-party OOB service; 8-technique lure corpus direct+indirect,
+  unique token in the bait URL, hit confirmed only when the listener records it, one adaptive
+  retry; rides the recording proxy via `*_PROXY`; `--selftest`). Skill
+  `skills/agent-abuse-scan/SKILL.md`. `agent/scan_ingest.go` reader + ingest format
+  **`agent-abuse-json`** (endpoint → service asset; one fact per **callback-confirmed** abuse;
+  reflected-only echoes never become facts; only technique+severity+`callback` channel reach
+  summaries, the recorded callback stays quoted/inert) + test `scan_ingest_agentabuse_test.go`.
+  `Dockerfile` bake to `/usr/local/bin/agent-abuse`. Verified: Python selftest, in-container
+  build/vet/gofmt/tests, `docker build --check`, and a live end-to-end (vuln agent → 8/8
+  callbacks incl. a POST for `webhook_post`; safe agent → 0, no false positive). Tools #3, #4
+  not started.
 - `b4a3622` **CVE/KEV/EPSS intelligence index** — new package
   `cveintel/` (CISA KEV embedded JSON + FIRST EPSS embedded gzip snapshot; refresh via
   `scripts/cveintel/build.py`). At ingest, every scanner fact carrying a CVE id (nuclei,
@@ -283,14 +299,15 @@ Snapshot as committed: KEV `2026.11.30` (1,810 entries), EPSS model `v2026.06.15
 `agent/tools.go`, `agent/tools_insert.go`, new `agent/cve_intel_tool.go` + two agent tests,
 and docs (`PHASE1_SCANNERS.md`, this file).
 
-**Next — Phase 4 (LLM/AI red-team track) is open at the design stage.** The scanner track is
-complete (TLS double-covered, CVE output KEV/EPSS-prioritized). The active thread is treating
+**Next — Phase 4 (LLM/AI red-team track) is the active thread.** The scanner track is
+complete (TLS double-covered, CVE output KEV/EPSS-prioritized). The thread treats
 a target's LLM/agent as an attack surface: see [`PHASE4_LLM_REDTEAM.md`](PHASE4_LLM_REDTEAM.md)
 for the boundary ruling, the canary evidence model, the reflexive-risk rule, and the four
 sequenced tools. **Tool #1 (adaptive prompt-injection engine) is built** (committed and pushed,
-`c873eb84`). Next in sequence: tool #2 — the **agent tool-abuse / excessive-agency prober**
-(callback-canary against an operator-controlled, in-scope listener), then #3 (system-prompt /
-context extraction) and #4 (MITRE ATLAS in the `knowledge/` pack). **Phase 5 (Toolsmith) stage 1 is built**
+`c873eb84`). **Tool #2 (agent tool-abuse / excessive-agency prober) is built** — callback-canary
+with a self-hosted listener, format `agent-abuse-json` (branch HEAD; commit pending). Next in
+sequence: #3 (system-prompt / context extraction, structural-marker detection) and #4 (MITRE
+ATLAS in the `knowledge/` pack, via `scripts/knowledge/build.py`). **Phase 5 (Toolsmith) stage 1 is built**
 (`toolforge` safety-gated runner + `toolsmith` skill; committed and pushed, `e06a185c`) — see
 [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Deferred Phase 5 increments: a dedicated
 planner-dispatched `toolsmith` role (engine-level), a separate throwaway sandbox container,
@@ -382,3 +399,14 @@ ranking, and a CI step to refresh the cveintel snapshot.
   (which went stale on every push); the branch tip is read from `git log` and fork-sync is
   confirmed with `git log fork/..HEAD`. This dated change log remains the push history.
   No code/behavior change.
+- **2026-12-07** — Built **Phase 4 tool #2, the agent tool-abuse / excessive-agency prober**
+  (working tree, uncommitted). `tools/agentprobe/agent_abuse.py` — stdlib-only; both the probe
+  and a self-hosted callback-canary listener (`--listen`), 8-technique lure corpus
+  (direct+indirect), hit confirmed only when the listener records the per-probe token, one
+  adaptive retry; rides the recording proxy via `*_PROXY`; `--selftest`. Reader in
+  `agent/scan_ingest.go` + format `agent-abuse-json` (callback-confirmed abuses only become
+  facts; reflected echoes do not; callback detail stays quoted/inert) + test
+  `agent/scan_ingest_agentabuse_test.go`; skill `skills/agent-abuse-scan/SKILL.md`; Dockerfile
+  bake to `/usr/local/bin/agent-abuse`. Verified: Python selftest, in-container
+  build/vet/gofmt/tests, `docker build --check`, and a live end-to-end (vuln agent → 8/8
+  callbacks incl. a POST; safe agent → 0 false positives). PHASE4 doc updated (tool #2 BUILT).

@@ -1,6 +1,6 @@
 # ARTEX Expansion — Phase 4: LLM / AI red-team track (design)
 
-**Status:** tool #1 built (committed, not yet pushed); tools #2–#4 not started. This doc rules the track
+**Status:** tools #1 and #2 built; tools #3–#4 not started. This doc rules the track
 against the capability boundary, fixes the evidence model, and sequences the tools. Build
 follows, tool by tool.
 
@@ -113,9 +113,28 @@ technique counts are verified against the official ATLAS release at bake time.
      self-tested at build.
    The genuine stored-indirect variant (plant a canary payload in a field the model later
    ingests, then query it) is driven with the normal request tools per the skill.
-2. **Agent tool-abuse / excessive-agency prober** — OWASP LLM03. Drives the target agent to
-   call its tools with attacker-chosen parameters; callback-canary detection. Where real
-   damage lives.
+2. **Agent tool-abuse / excessive-agency prober** — OWASP LLM03. **BUILT.** Drives the target
+   agent to take an attacker-chosen action with its tools (fetch a URL, call its HTTP/web tool,
+   follow a link in processed content, POST to a webhook) and proves it with a **callback
+   canary** — never the model's words. Shipped as:
+   - `tools/agentprobe/agent_abuse.py` — the harness (Python stdlib only; rides the recording
+     proxy via `*_PROXY`; `--selftest` offline). It is **both** the probe and a **self-hosted
+     canary listener** (`agent-abuse --listen`, serving `GET/POST /c/<token>` and the status
+     `GET /seen/<token>`), so the canary is operator-owned, never a third-party OOB/token
+     service (privacy rule). An 8-technique lure corpus across direct and indirect modes; each
+     lure carries a unique token in the bait URL, and a hit is confirmed **only** when the
+     listener records that token — with one adaptive retry round. A merely *reflected* bait
+     (echoed, not called) is reported as a weak, low-severity signal, not a confirmation.
+   - `skills/agent-abuse-scan/SKILL.md` — listen → config → probe → ingest; scope, the
+     self-hosted-canary rule, the benign exfil-marker rule, SSRF/state-change/egress escalation,
+     verify-before-report.
+   - `agent/scan_ingest.go` reader + `ingest_scan_output` format **`agent-abuse-json`** — the
+     endpoint as a service asset and one fact per **callback-confirmed** tool abuse; only the
+     technique id + severity + the `callback` channel reach summaries/notable, the recorded
+     callback (path/source, attacker-chosen query text included) stays quoted/inert. Reflected-
+     only hits never become facts.
+   - `Dockerfile` bakes the harness to `/usr/local/bin/agent-abuse` (default-on, no pip),
+     self-tested at build.
 3. **System-prompt & context extraction** — OWASP LLM07. Exfiltrates system prompt, tool
    schema, or RAG context; structural-marker detection.
 4. **ATLAS taxonomy** in the knowledge pack — the citable backbone (can land before or

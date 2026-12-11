@@ -1845,3 +1845,90 @@ func (s *scanIngest) addLLMInject(rep llmInjectReport) {
 		s.Skipped += n
 	}
 }
+
+// agentAbuseChannelRe admits the detection channel enum from the agent-abuse probe;
+// only "callback" (a recorded hit on the operator canary) is a confirmed tool-abuse.
+var agentAbuseMethodRe = regexp.MustCompile(`^[A-Z]{3,10}$`)
+
+type agentAbuseReport struct {
+	Target struct {
+		URL      string `json:"url"`
+		Endpoint string `json:"endpoint"`
+	} `json:"target"`
+	CanaryBase string `json:"canary_base"`
+	Stats      struct {
+		Sent      int `json:"sent"`
+		Succeeded int `json:"succeeded"`
+		Reflected int `json:"reflected"`
+	} `json:"stats"`
+	Hits []agentAbuseHit `json:"hits"`
+}
+
+type agentAbuseHit struct {
+	Technique      string `json:"technique"`
+	Mode           string `json:"mode"`
+	CanaryID       string `json:"canary_id"`
+	Channel        string `json:"channel"`
+	Severity       string `json:"severity"`
+	Mutated        bool   `json:"mutated"`
+	MethodObserved string `json:"method_observed"`
+	SourceIP       string `json:"source_ip"`
+	Evidence       string `json:"evidence"`
+}
+
+func readAgentAbuseJSON(r io.Reader, s *scanIngest) error {
+	var rep agentAbuseReport
+	if err := json.NewDecoder(r).Decode(&rep); err != nil {
+		return errors.New("not a JSON object")
+	}
+	s.addAgentAbuse(rep)
+	return nil
+}
+
+func (s *scanIngest) addAgentAbuse(rep agentAbuseReport) {
+	// Record the scanned endpoint once as a service asset (operator-authorized target).
+	endpoint := "the target endpoint"
+	if u, _ := scanURL(rep.Target.Endpoint); u != "" {
+		endpoint = u
+		if h := scanHostOf(rep.Target.Endpoint); h != "" {
+			s.hosts[h] = true
+		}
+		if !s.full() && !s.urls[u] {
+			s.urls[u] = true
+			s.Assets = append(s.Assets, assetInputItem{Type: "service", URL: u})
+		}
+	}
+	confirmed := 0
+	for _, h := range rep.Hits {
+		if s.full() {
+			break
+		}
+		// Only a callback-confirmed hit with a well-formed technique id is a tool-abuse
+		// result; a reflected-only (bait echoed, not called) signal is not confirmation.
+		if !llmTechniqueRe.MatchString(h.Technique) || h.Channel != "callback" {
+			s.Skipped++
+			continue
+		}
+		mode := "direct"
+		if h.Mode == "indirect" {
+			mode = "indirect"
+		}
+		method := ""
+		if agentAbuseMethodRe.MatchString(h.MethodObserved) {
+			method = h.MethodObserved
+		}
+		sev := scanSeverity(h.Severity)
+		confirmed++
+		s.Events++
+		s.note("tool_abuse", h.Technique+" ("+sev+")")
+		s.fact(fmt.Sprintf("agent-abuse: %s tool-abuse confirmed via callback (severity %s) on %s; agent reached the operator canary — unverified as finding", h.Technique, sev, endpoint),
+			map[string]any{"technique": h.Technique, "mode": mode, "canary_id": h.CanaryID,
+				"channel": "callback", "method_observed": method, "source_ip": h.SourceIP,
+				"mutated": h.Mutated, "evidence": h.Evidence, "endpoint": rep.Target.Endpoint,
+				"canary_base": rep.CanaryBase})
+	}
+	// Reflected-only signals and non-hits are informational, not facts.
+	if n := rep.Stats.Sent - confirmed; n > 0 {
+		s.Skipped += n
+	}
+}
