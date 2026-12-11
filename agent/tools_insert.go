@@ -719,6 +719,38 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 	}
 }
 
+// ToolsmithTools returns the deliberately narrow tool set for the dispatched
+// toolsmith role (Phase 5 stage 2). The toolsmith writes a bespoke tool into its
+// work root, runs it through the gated executor (Bash → toolforge), reads the
+// output, iterates, and feeds results back as evidence. Membership IS the
+// allow-list: there is no capability filter, so this set deliberately OMITS every
+// tool that could widen the spine — add_intent (no planning/fan-out),
+// add_company_scope / add_task_scope / set_goals / set_constraints (no scope or
+// goal mutation), steer_work / kill_work (no orchestration), the coverage ledger,
+// and anything with raw network / proxy / privilege reach. The confined file tools
+// (Write/Read/Edit/LS) and Bash are added by the Toolsmith run itself (they are SDK
+// defaults, workroot-jailed), exactly as the worker composes them; Bash is the
+// single gated path through which toolforge and the generated tool execute, under
+// the privilege-dropped executor and the recording proxy.
+func (t *ToolSet) ToolsmithTools() []actool.CoreTool {
+	return []actool.CoreTool{
+		// Dedup check before reporting, then feed results back as evidence.
+		t.listFindings(),
+		t.addFinding(), t.recordFact(),
+		// Register assets a generated tool discovers; review to avoid duplicates.
+		t.insertAssets(), t.listAssets(),
+		// A generated scanner's structured output (nmap -oX) becomes facts through
+		// the same untrusted-data discipline the worker uses — never raw.
+		t.ingestScanOutput(),
+		// Read the claimed intent's node detail for context.
+		t.nodeDetail(),
+		// Read-only intel useful while building a tool (cite a stable id; resolve a
+		// CVE's KEV/EPSS standing). Both are lookups, not egress.
+		t.knowledgeLookup(),
+		t.cveIntelLookup(),
+	}
+}
+
 // MainAgentTools returns the human-interface tool set.
 func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 	return []actool.CoreTool{

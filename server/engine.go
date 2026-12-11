@@ -156,6 +156,11 @@ type Engine struct {
 	// (for example an exhausted failover chain) — there is no global-pair fallback.
 	resolve              func(t *Task) (*agent.Planner, *agent.Worker)
 	resolveAuthoritative bool
+	// resolveToolsmith returns a task's dispatched toolsmith agent, or nil when the
+	// toolsmith runtime/provider is unavailable. nil (unset or nil result) makes a
+	// toolsmith-lane intent fall back to the generic worker — a safe default with no
+	// hard dependency. Wired by the server alongside the planner/worker resolver.
+	resolveToolsmith func(t *Task) *agent.Toolsmith
 	// readiness reports whether a global LLM provider is configured — the signal behind
 	// Ready()/the llm_configured indicator. Wired once at startup; nil → not ready.
 	readiness func() bool
@@ -794,6 +799,22 @@ func (e *Engine) SetAgentResolver(fn func(t *Task) (*agent.Planner, *agent.Worke
 	e.resolveAuthoritative = false
 }
 
+// SetToolsmithResolver installs a per-task toolsmith resolver (wired by the
+// server). A nil resolver, or a nil result, makes toolsmith-lane intents fall back
+// to the generic worker. Called once at startup before any task loop runs.
+func (e *Engine) SetToolsmithResolver(fn func(t *Task) *agent.Toolsmith) {
+	e.resolveToolsmith = fn
+}
+
+// toolsmithFor returns the dispatched toolsmith for a task, or nil when none is
+// resolvable (then the caller runs the intent on the worker).
+func (e *Engine) toolsmithFor(t *Task) *agent.Toolsmith {
+	if e.resolveToolsmith == nil {
+		return nil
+	}
+	return e.resolveToolsmith(t)
+}
+
 // SetAuthoritativeAgentResolver installs a resolver whose nil result must not
 // fall through to the global provider. Task-level failover chains use this so a
 // fully exhausted chain cannot silently bypass its configured boundary.
@@ -1253,15 +1274,29 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		budget: meter,
 	}
 	wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	// Dispatch lane (Phase 5 stage 2): a toolsmith-lane intent routes to the
+	// dispatched Toolsmith when one is resolvable; otherwise (no toolsmith runtime,
+	// or a human-chat continuation) it runs on the generic worker. The Toolsmith runs
+	// under the SAME workCtx/hooks/emit already built above, so it is strictly
+	// downstream of the scope gate, recording, and budget — no privileged path.
+	var toolsmith *agent.Toolsmith
+	if !hasChatMessage && agent.IntentLane(intent) == agent.LaneToolsmith {
+		toolsmith = e.toolsmithFor(t)
+	}
+	runOnce := func() (harness.TerminalReason, agent.WriteCounts, error) {
+		if toolsmith != nil {
+			return toolsmith.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
+		}
+		if hasChatMessage {
+			return worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
+		}
+		return worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
+	}
 	e.BeginLLMCall(t.ID)
 	var reason harness.TerminalReason
 	var wrote agent.WriteCounts
 	var err error
-	if hasChatMessage {
-		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
-	} else {
-		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
-	}
+	reason, wrote, err = runOnce()
 	e.EndLLMCall(t.ID)
 	// model_error finish → a few extra reruns (retry after backoff). Retry only while
 	// the intent still belongs to this work and the task is not paused/killed/cancelled
@@ -1276,11 +1311,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			break // cancelled during backoff (kill/pause) → handled by the branches below
 		}
 		e.BeginLLMCall(t.ID)
-		if hasChatMessage {
-			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
-		} else {
-			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
-		}
+		reason, wrote, err = runOnce()
 		e.EndLLMCall(t.ID)
 	}
 	stopHeartbeat() // no longer busy: the state writes below follow within the just-renewed claim

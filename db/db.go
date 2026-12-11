@@ -278,6 +278,13 @@ var builtinAgents = []builtinAgent{
 	// full pentest chain alone from recon to wrap-up, planning, executing and
 	// verifying by itself. Interactive shell is on by default.
 	{"pentest", "Penetration Testing", "assistant", "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.", nil, true, intp(0)},
+	// Toolsmith: dispatched tool-synthesis role (Phase 5 stage 2). The planner routes
+	// an intent here (lane="toolsmith") when no existing tool fits; it writes a bespoke
+	// tool, gates it through toolforge, runs it, and reports results. Same role family
+	// as the worker; runs through the identical scope/recording/executor spine.
+	{"toolsmith", "Toolsmith", "worker", "On-demand tool synthesis: when no built-in tool fits an intent, writes a bespoke tool, safety-gates it through toolforge, runs it through the recording proxy and privilege-dropped executor, then writes results back as facts/findings.", []promptVar{
+		{"ProxyAddr", "Recorded proxy address (drives the if/else dual wording)", "127.0.0.1:8080", "runtime"},
+	}, false, nil},
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).

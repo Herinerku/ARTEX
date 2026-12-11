@@ -51,6 +51,10 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		"mainagent": ts.MainAgentTools(),
 		"planner":   ts.PlannerTools(),
 		"worker":    ts.WorkerTools(),
+		// toolsmith (Phase 5 stage 2, dispatched tool-synthesis role): the narrow
+		// evidence-write + read-only-intel set. Bash and the confined file tools are SDK
+		// defaults added by the run, not seeded here.
+		"toolsmith": ts.ToolsmithTools(),
 		// goals (the goal decomposer) binds set_goals + set_constraints by default: it
 		// uses them to write the decomposed goals and extracted operation constraints
 		// into the store. Shares the same managed tools with mainagent; the web UI can
@@ -88,7 +92,7 @@ var defaultUnbound = map[string]bool{"goal_met": true}
 // force-bound to empty.
 func BuiltinToolSeeds() []ToolSeed {
 	byAgent := builtinToolsByAgent()
-	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest"}
+	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest", "toolsmith"}
 
 	type acc struct {
 		tool   actool.CoreTool

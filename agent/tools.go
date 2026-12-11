@@ -1311,6 +1311,10 @@ type intentItem struct {
 	AssetIDs  []json.RawMessage `json:"asset_ids"`
 	ParentIDs []json.RawMessage `json:"parent_ids"`
 	Priority  int               `json:"priority"`
+	// Lane routes this direction to a dispatched role (Phase 5 stage 2). "" (the
+	// default) runs on the generic worker; "toolsmith" routes to the tool-synthesis
+	// role. Any other value is rejected so a typo never silently drops the routing.
+	Lane string `json:"lane"`
 }
 
 // addOneIntent creates one intent node, links its upstream lineage, and returns the id.
@@ -1359,6 +1363,15 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
+	// Dispatch lane (Phase 5 stage 2): only "" (worker, default) or "toolsmith" are
+	// accepted. Reject anything else so a typo cannot silently fall back to a worker
+	// when the planner meant to dispatch a tool-synthesis unit of work.
+	if lane := strings.TrimSpace(it.Lane); lane != "" {
+		if lane != LaneToolsmith {
+			return 0, fmt.Errorf("unknown intent lane %q: leave lane empty for normal exploration, or set it to %q to dispatch a tool-synthesis direction", lane, LaneToolsmith)
+		}
+		payload["lane"] = lane
+	}
 	id, err := t.ts.AddIntent(payload, priority, anchors, "planner")
 	if err != nil {
 		return 0, err
@@ -1388,6 +1401,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "the [target asset ids] this direction tests/attacks (**pass whenever possible**, 0/1/many; these are asset ids from list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts etc.) this direction targets. Whenever the direction revolves around concrete assets, be sure to pass them — it is the structured marker of 'which targets this exploration hits', used for coverage dedup and linking the intent into the asset lineage. Leave empty only for pure global recon with truly no concrete target assets."},
 			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "upstream anchor ids (optional, 0/1/many): which [confirmed fact/finding] nodes this direction is synthesized from. **Only existing fact/finding node ids may be passed — not intents/goals/hints** — an intent must anchor on confirmed knowledge, finding-driven rather than planned out of thin air. Pass several when multiple facts jointly produce one new intent; leave empty for a top-level brand-new recon direction (it is automatically attached to the task's origin fact)."},
 			"priority":   intp("priority 0-10, default 5"),
+			"lane":       str("optional dispatch lane. Leave empty for normal exploration (runs on a worker). Set to \"toolsmith\" ONLY when this direction needs a bespoke tool written on the fly (no existing tool/scanner fits — a one-off parser, a tailored fuzzer/probe, a target-specific exploit script): it routes the intent to the tool-synthesis role, which writes the tool, gates it through toolforge, runs it, and reports results. Do not use it for directions an existing tool already covers."),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {

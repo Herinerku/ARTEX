@@ -1,7 +1,9 @@
 # ARTEX Expansion — Phase 5: Toolsmith (on-demand offensive-tool synthesis) — design
 
-**Status:** stage 1 built (the safety-gated runner `toolforge` + the `toolsmith` skill);
-the dispatched agent role, the separate-container sandbox, and provenance/promotion are not
+**Status:** stages 1–2 built. Stage 1 = the safety-gated runner `toolforge` + the
+`toolsmith` skill. **Stage 2 = the dispatched `toolsmith` agent role** (a true agent type the
+planner routes to via an intent `lane`, with its own prompt and a deliberately narrow toolset).
+The separate-container sandbox (stage 3) and provenance/opt-in promotion (stage 4) are not
 started. This doc rules the capability against the boundary, fixes the isolation/evidence
 model, and sequences the build.
 
@@ -136,9 +138,37 @@ container as exposed to whatever it attacks. (Carried into the ARTEX operator me
    This realizes the safety pass (originally sketched as stage 2) **together with** the loop, as
    the design requires (no generated code runs ungated). The "specialized coding agent" is the
    worker following the toolsmith skill with the forge enforcing the controls.
-2. **A dedicated dispatched role (deferred).** A true `toolsmith` agent role the planner routes
-   to (own prompt template + constrained `Tools()` + constructor in `agent/`, plus planner
-   dispatch) is the end-state; it is a larger, engine-level change held for its own increment.
+2. **A dedicated dispatched role — BUILT (stage 2).** A true `toolsmith` agent role the planner
+   routes to. Because ARTEX had **no role-dispatch table** (the planner emits plain intents and a
+   single generic worker claims every one), stage 2 *introduced* the dispatch seam rather than
+   filling one in:
+   - **Agent type** `agent/toolsmith.go` — a `Toolsmith` struct + `NewToolsmith` + `Execute`
+     (signature-compatible with `Worker.Execute`). It reuses the worker's package-level
+     helpers for every safety-critical bit — `proxyEnv` (recording-proxy `BashEnv`), the
+     per-task Guard `opts.Hooks`, the untrusted-content/traffic tails, `renderIntentTask`,
+     settlement, spill, capture — so the spine is literally the same code, never a divergent
+     copy. It is deliberately simpler than the worker (no web search, RSI lessons, noa, or
+     human-chat continuation).
+   - **Narrow toolset** `ToolSet.ToolsmithTools()` — evidence write-back (`record_fact`,
+     `report_finding`, `list_findings`, `insert_assets`/`list_assets`, the scan-ingest tool) +
+     read-only intel (`knowledge_lookup`, `cve_intel`) + `node_detail`. Bash + the
+     workroot-confined file tools are added by the run (SDK defaults), exactly as the worker
+     composes them. It **omits** every gate-/spine-widening tool: `add_intent`,
+     `add_company_scope`/`add_task_scope`, `set_goals`/`set_constraints`, `steer_work`, the
+     coverage ledger. A guardrail test pins both the inclusions and the exclusions.
+   - **Dispatch seam** — `add_intent` gained an optional `lane` field (`""` = worker, the
+     default and unchanged behavior; `"toolsmith"` routes to the new role; any other value is
+     rejected so a typo never silently falls back). The engine's `runIntent` branches on
+     `agent.IntentLane(intent)` through a `Toolsmith` resolver; when no toolsmith runtime is
+     available it **falls back to the worker** (safe default, no hard dependency). The toolsmith
+     runs under the SAME `workCtx`/hooks/budget already built for the intent — strictly
+     downstream of scope + recording + audit.
+   - **Registration** — seeded as a builtin agent (`db.builtinAgents`), prompt
+     (`BuiltinPromptSeeds["toolsmith"]`, promoting the skill's workflow), and tool bindings
+     (`builtinToolsByAgent` + the seed `order`).
+   The role's prompt carries the finding-quality + adversarial-gate + dedup disciplines (it
+   reports findings) but not the operator-handoff block (it builds tools in its work root and
+   has no `ask_operator` tool).
 3. **Sandbox isolation (deferred).** The separate throwaway execution container/network for
    generated tools (control #3). Today `toolforge run` relies on the existing egress guard +
    privilege-dropped executor + the static safety pass; a dedicated sandbox container is the

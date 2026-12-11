@@ -22,13 +22,15 @@ import (
 )
 
 type taskAgentBundle struct {
-	runtime        *taskLLMRuntime // goal decomposition runtime
-	plannerRuntime *taskLLMRuntime
-	workerRuntime  *taskLLMRuntime
-	mainRuntime    *taskLLMRuntime
-	pl             *agent.Planner
-	wk             *agent.Worker
-	main           *agent.MainAgent
+	runtime          *taskLLMRuntime // goal decomposition runtime
+	plannerRuntime   *taskLLMRuntime
+	workerRuntime    *taskLLMRuntime
+	mainRuntime      *taskLLMRuntime
+	toolsmithRuntime *taskLLMRuntime
+	pl               *agent.Planner
+	wk               *agent.Worker
+	main             *agent.MainAgent
+	ts               *agent.Toolsmith // dispatched tool-synthesis role (Phase 5 stage 2)
 }
 
 type llmAuditProfile struct {
@@ -842,9 +844,23 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	main.SetFactTraffic(s.m.traffic)
 	main.SetWebSearch(s.webSearchFor("mainagent"))
 	main.SetSteerWork(s.engine.SteerWork) // steer_work: real-time course correction on running work by a human
+	// Toolsmith (Phase 5 stage 2): same runtime/provider precedence and spine wiring
+	// as the worker; the engine routes a toolsmith-lane intent here. Its provider is
+	// resolved lazily per run (taskLLMRuntime), so construction needs no live provider.
+	toolsmithRuntime := &taskLLMRuntime{s: s, taskID: t.ID, agentKey: "toolsmith"}
+	smith := agent.NewToolsmith(toolsmithRuntime, "task-router", s.m.dir, tx, toolsmithRuntime.CompactionWindow(), s.agentMaxTurns("toolsmith"))
+	smith.SetFindingRecorder(s.evidenceStore())
+	smith.SetTriageClient(s.triageClient())
+	smith.SetCompactionWindowResolver(toolsmithRuntime.CompactionWindow)
+	smith.SetNonStreaming(toolsmithRuntime.nonStreaming)
+	smith.SetMaxTokens(toolsmithRuntime.maxTokens)
+	smith.SetRunTimeout(time.Duration(s.agentRunSeconds("toolsmith")) * time.Second)
+	smith.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
+	smith.SetFactTraffic(s.m.traffic)
+	smith.SetConstraintInject(s.constraintInjectWorker) // same operation-constraint switch as the worker
 	bundle := &taskAgentBundle{
 		runtime: goalRuntime, plannerRuntime: plannerRuntime, workerRuntime: workerRuntime,
-		mainRuntime: mainRuntime, pl: pl, wk: wk, main: main,
+		mainRuntime: mainRuntime, toolsmithRuntime: toolsmithRuntime, pl: pl, wk: wk, main: main, ts: smith,
 	}
 	s.taskAgents[t.ID] = bundle
 	return bundle

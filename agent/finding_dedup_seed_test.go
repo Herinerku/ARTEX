@@ -9,7 +9,7 @@ import "testing"
 func TestPromptSeedsCarryDedupDiscipline(t *testing.T) {
 	for name, tmpl := range BuiltinPromptSeeds() {
 		switch name {
-		case "worker", "pentest":
+		case "worker", "pentest", "toolsmith":
 			if !strings.Contains(tmpl, "not registering a duplicate") {
 				t.Errorf("%s seed missing pre-report duplicate check", name)
 			}

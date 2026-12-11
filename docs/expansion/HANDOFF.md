@@ -313,12 +313,15 @@ Snapshot as committed: KEV `2026.11.30` (1,810 entries), EPSS model `v2026.06.15
 `agent/tools.go`, `agent/tools_insert.go`, new `agent/cve_intel_tool.go` + two agent tests,
 and docs (`PHASE1_SCANNERS.md`, this file).
 
-**Next — Phase 5 (Toolsmith) stages 2+ is the active thread.** Stage 1 is built, committed,
-and pushed (`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`) — see
-[`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). The remaining increments: a dedicated
-planner-dispatched `toolsmith` role (engine-level), a separate throwaway sandbox container,
-and provenance/opt-in promotion. Veil (operator-egress anonymity) remains a parallel open
-front, not started.
+**Next — Phase 5 (Toolsmith) stage 3 (sandbox isolation) is the active thread.** Stage 1
+(`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`) and **stage 2 (the dispatched
+`toolsmith` agent role)** are built — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Stage 2
+added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
+**dispatch seam** that ARTEX lacked: `add_intent` now carries an optional `lane`, and the engine
+routes a `lane="toolsmith"` intent to the role (falling back to the worker when no toolsmith
+runtime is available). The remaining increments: **stage 3** — a separate throwaway sandbox
+container / network namespace for generated tools; **stage 4** — provenance + opt-in promotion.
+Veil (operator-egress anonymity) remains a parallel open front, not started.
 
 **Done and on the fork — Phase 4 (LLM/AI red-team track) is feature-complete.** The scanner
 track is complete (TLS double-covered, CVE output KEV/EPSS-prioritized); Phase 4 treats a
@@ -477,3 +480,25 @@ snapshot.
 - **2026-12-11** — Advanced the §5 next-pointer from Phase 4 to **Phase 5 (Toolsmith) stages 2+**
   now that Phase 4 is feature-complete and fully on the fork; refreshed the stale tool #4
   "commit pending" status and noted the abliterated-engine reconciliation (`25a462ee`). Docs-only.
+- **2026-12-11** — Built **Phase 5 toolsmith stage 2: the dispatched `toolsmith` agent role**
+  (working tree, uncommitted). Key reframing found during design: ARTEX had **no role-dispatch
+  table** — the planner emits plain intents and one generic worker claims every one — so stage 2
+  *introduced* a dispatch seam. New `agent/toolsmith.go` (`Toolsmith` type, `Execute`
+  signature-compatible with `Worker`, reusing the worker's `proxyEnv`/Guard-hooks/untrusted-tail/
+  settlement/capture helpers so the spine is the same code, not a copy); narrow
+  `ToolSet.ToolsmithTools()` (evidence write-back + read-only intel + scan-ingest; Bash + confined
+  file tools from the run; **omits** add_intent / scope+goal mutation / steer / coverage); an
+  `add_intent` `lane` field (""=worker default, "toolsmith" routes, anything else rejected); engine
+  `runIntent` branch via a `Toolsmith` resolver with **worker fallback** when no toolsmith runtime;
+  per-task runtime in `agentsForTask` + resolver wired in `server.go`; seeded as a builtin agent
+  (`db.builtinAgents`), prompt (`BuiltinPromptSeeds`), and tool bindings (`builtinToolsByAgent` +
+  seed `order`). Prompt promotes the skill workflow and carries finding-quality/adversarial/dedup
+  disciplines (not operator-handoff — no ask_operator in its set). Guardrail tests pin the narrow
+  toolset, lane parsing, the gated-Bash defaults, and the seed binding. No Dockerfile change
+  (`toolforge` already baked; the role is pure Go). Verified in the `golang:1.26.11` container:
+  gofmt clean, `go vet ./agent/ ./server/ ./db/` clean, full `go build ./...`, `go test ./agent/
+  ./db/` green, and the new toolsmith/seed tests green. The only failing `./server/` tests are the
+  six pre-existing `isolation_*AsRoot` exec-permission self-tests (confirmed identical on a stashed
+  clean HEAD — a colima bind-mount/exec gotcha, unrelated to this change). PHASE5 doc updated
+  (stage 2 → BUILT). Next: stage 3 (sandbox container). Live dry-run (operator-run) still pending
+  per PHASE5 §Verification.

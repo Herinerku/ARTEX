@@ -225,6 +225,16 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		b := s.agentsForTask(t)
 		return b.pl, b.wk
 	})
+	// Toolsmith resolver (Phase 5 stage 2): a toolsmith-lane intent routes here when
+	// the toolsmith runtime can resolve a provider; otherwise nil → the engine falls
+	// back to the worker. Same task router, so an empty chain resolves through
+	// bindings then the global provider, like the planner/worker pair above.
+	s.engine.SetToolsmithResolver(func(t *Task) *agent.Toolsmith {
+		if !s.taskRuntimeAvailable(t, "toolsmith") {
+			return nil
+		}
+		return s.agentsForTask(t).ts
+	})
 	// Global readiness (Ready()/llm_configured): a global active LLM provider is
 	// installed. Task-level runnability is separate (ReadyFor → the resolver above).
 	s.engine.SetReadiness(func() bool {
