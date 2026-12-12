@@ -2203,3 +2203,101 @@ func defaultStr(v, fallback string) string {
 	}
 	return v
 }
+
+// ---- SpiderFoot JSON export (sf.py -o json) ----
+//
+// SpiderFoot is OSINT automation: from one seed (IP, domain, email, name) it pivots
+// across data sources and emits an event stream. `sf.py -o json` prints a JSON array of
+// {generated, type, data, module, source} objects, where `type` is SpiderFoot's own
+// human-readable event-type name and `module` its plugin id (both structural, not target
+// text) and `data`/`source` are the discovered values (target-derived). ARTEX uses
+// SpiderFoot as the identity/PII/breach-OSINT complement to bbot's infrastructure breadth,
+// so this is facts-only (no asset; new infra hosts are enrolled via bbot/subfinder). Each
+// event becomes one tool_output fact; data/source are kept only inside the one Go-quoted
+// fact detail. SpiderFoot's taxonomy is the scope backstop here: Affiliate / Co-Hosted /
+// Similar-domain events are third-party pivots — surfaced as intel (a notable line), never
+// recorded as a fact. People/PII/breach events ARE recorded (operator decision: PII modules
+// on by default), bound to the authorized target the scan was seeded with.
+
+type sfEvent struct {
+	Type   string `json:"type"`
+	Data   string `json:"data"`
+	Module string `json:"module"`
+	Source string `json:"source"`
+}
+
+// sfOutOfScope reports whether a SpiderFoot event type names a third-party pivot that is
+// intel, not an in-scope result (keyed on SpiderFoot's own type names).
+func sfOutOfScope(typ string) bool {
+	t := strings.ToLower(typ)
+	return strings.HasPrefix(t, "affiliate") ||
+		strings.Contains(t, "co-hosted") || strings.Contains(t, "cohosted") ||
+		strings.Contains(t, "similar domain") || strings.Contains(t, "similar name")
+}
+
+// sfPII reports whether an event type carries identity / breach data.
+func sfPII(typ string) bool {
+	t := strings.ToLower(typ)
+	for _, k := range []string{"email", "human name", "person name", "phone", "physical address",
+		"password", "account on", "social media", "username", "credit card", "leak", "compromised",
+		"hacked", "breach", "dark web", "date of birth", "national id", "passport"} {
+		if strings.Contains(t, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// readSpiderFootJSON decodes a SpiderFoot `-o json` export (a JSON array of events) and
+// records one tool_output fact per in-scope event. A malformed file is an error.
+func readSpiderFootJSON(r io.Reader, s *scanIngest) error {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '[' {
+		return errors.New("not a SpiderFoot JSON export")
+	}
+	var events []sfEvent
+	if err := json.Unmarshal(raw, &events); err != nil {
+		return errors.New("not a SpiderFoot JSON export")
+	}
+	for _, e := range events {
+		if s.full() {
+			return nil
+		}
+		s.addSpiderFoot(e)
+	}
+	return nil
+}
+
+func (s *scanIngest) addSpiderFoot(e sfEvent) {
+	typ := strings.TrimSpace(e.Type)
+	if typ == "" || strings.EqualFold(typ, "ROOT") {
+		s.Skipped++
+		return
+	}
+	// Third-party pivots are intel only — surfaced, never recorded as a fact.
+	if sfOutOfScope(typ) {
+		s.note("affiliate", typ)
+		s.Skipped++
+		return
+	}
+	if s.full() {
+		return
+	}
+	s.Events++
+	cat := "osint"
+	if sfPII(typ) {
+		cat = "pii"
+	}
+	s.note(cat, typ)
+	mod := strings.TrimSpace(e.Module)
+	if mod == "" {
+		mod = "spiderfoot"
+	}
+	s.fact(fmt.Sprintf("spiderfoot: %s via %s (%s); unverified OSINT result", typ, mod, cat),
+		map[string]any{"event_type": typ, "module": mod,
+			"data": stripUserinfo(e.Data), "source": stripUserinfo(e.Source)})
+}

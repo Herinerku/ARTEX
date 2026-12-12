@@ -315,6 +315,29 @@ RUN pip install --no-cache-dir --break-system-packages sslyze==7.0.0 \
 # on-demand service, not baked here. --help exits 0 and smoke-tests the install.
 RUN pip install --no-cache-dir --break-system-packages bloodhound-ce==1.9.1 \
     && bloodhound-ce-python --help >/dev/null
+# SpiderFoot: OSINT automation — the identity/PII/breach layer that complements bbot's
+# infrastructure breadth (format spiderfoot-json, skill spiderfoot). Not a pip package; a
+# pinned upstream checkout. Pinned to a commit, not the v4.0 tag: v4.0 (2021) pins deps that
+# no longer build on Python 3.12, while HEAD's pins install clean. Headless scans run as
+# `spiderfoot -s <target> -m <modules> -o json`; the output is a JSON array of events that
+# ingest_scan_output parses. Its HTTP rides the recording proxy via *_PROXY and the dial-time
+# scope gate still bounds every outbound call. People/PII modules are on by default (operator
+# decision); TOR/dark-web modules stay off unless the deployment can gate that egress — see
+# the skill. `sf.py -M` lists all modules (importing each) and is the build smoke.
+ARG SPIDERFOOT_COMMIT=0f815a203afebf05c98b605dba5cf0475a0ee5fd
+RUN set -eux; \
+    mkdir -p /opt/spiderfoot; cd /opt/spiderfoot; \
+    git init -q; \
+    git remote add origin https://github.com/smicallef/spiderfoot; \
+    git fetch -q --depth 1 origin "$SPIDERFOOT_COMMIT"; \
+    git checkout -q FETCH_HEAD; \
+    got="$(git rev-parse HEAD)"; \
+    [ "$got" = "$SPIDERFOOT_COMMIT" ] || { echo "spiderfoot commit mismatch: $got != $SPIDERFOOT_COMMIT"; exit 1; }; \
+    rm -rf /opt/spiderfoot/.git; \
+    pip install --no-cache-dir --break-system-packages -r requirements.txt; \
+    printf '#!/bin/sh\nexec python3 /opt/spiderfoot/sf.py "$@"\n' > /usr/local/bin/spiderfoot; \
+    chmod 0755 /usr/local/bin/spiderfoot; \
+    python3 /opt/spiderfoot/sf.py -M >/dev/null
 # llm-inject: ARTEX's own adaptive prompt-injection probe (format llm-injection-json,
 # skill llm-inject-scan). Stdlib-only Python, so no pip and no build flag; it reaches the
 # target LLM endpoint through the recording proxy via the standard *_PROXY env, and ARTEX's

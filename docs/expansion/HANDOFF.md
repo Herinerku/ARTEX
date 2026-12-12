@@ -319,9 +319,10 @@ Stage 1 (`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`), **sta
 dispatched `toolsmith` agent role, `b851a953`)**, and **stage 3 (sandbox isolation, `b9c43c8f`)**
 are done — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). A parallel **Phase 6 capability-
 expansion track** (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) is underway — see
-[`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md). **BloodHound first slice is
-built** (ingest format + parser + baked collector + skill; on-demand Neo4j analysis still to
-add); SpiderFoot/Sliver remain spec'd; Ghidra/RE is already covered by `rea`. Stage 2
+[`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md). **BloodHound and SpiderFoot
+first slices are built** (each: ingest format + parser + baked collector + skill; BloodHound's
+on-demand Neo4j analysis and SpiderFoot's per-module keys/web-UI still to add); Sliver C2 remains
+spec'd; Ghidra/RE is already covered by `rea`. Stage 2
 added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
 **dispatch seam** that ARTEX lacked: `add_intent` now carries an optional `lane`, and the engine
 routes a `lane="toolsmith"` intent to the role (falling back to the worker when no toolsmith
@@ -576,3 +577,27 @@ snapshot.
   `go test ./agent/ ./db/` green. **Remaining for BloodHound:** the on-demand BloodHound CE +
   Neo4j service (compose profile) for reachability graphing to Domain Admin. PHASE6 doc updated
   (BloodHound → first slice built). Next in the track: SpiderFoot, then Sliver.
+- **2026-12-12** — **Built the SpiderFoot first slice (Phase 6)** (working tree, uncommitted).
+  New `spiderfoot-json` scan-ingest format: `readSpiderFootJSON`/`addSpiderFoot` in
+  `agent/scan_ingest.go` parse a `sf.py -o json` export (a JSON array of
+  `{generated,type,data,module,source}` events) into one `tool_output` fact per in-scope event,
+  tagged `pii` or `osint`. SpiderFoot is ARTEX's identity/PII/breach OSINT layer complementing
+  bbot's infra breadth: people/PII/breach events ARE recorded (operator decision — PII on by
+  default), bound to the authorized seed; SpiderFoot's own third-party pivots (`Affiliate` /
+  `Co-Hosted` / `Similar-domain` event types) are intel only — `notable.affiliate`, never a
+  fact. Facts-only (no asset; new infra hosts stay bbot/subfinder's lane), untrusted-data-safe
+  (discovered values kept only in the quoted fact detail; only SpiderFoot's own event-type/module
+  names reach a summary — verified by `checkScanFacts`). Registered in `scanReaders` + the
+  `ingest_scan_output` enum/validation/description. Collector baked in the `Dockerfile`, pinned
+  to upstream commit `0f815a203afebf05c98b605dba5cf0475a0ee5fd` via the sqlmap/testssl
+  git-init+fetch+checkout pattern — **not** the 2021 v4.0 tag, whose pinned deps fail to build on
+  Python 3.12 (classic PyYAML/Cython-3 `cython_sources` error); HEAD's deps install clean (230
+  modules import), smoke `sf.py -M`, both validated in a `python:3.12-slim` container, plus a
+  `/usr/local/bin/spiderfoot` wrapper. New `skills/spiderfoot/SKILL.md` (scope / PII-on /
+  TOR-off / corroborate-before-reporting gates). Tests: `TestIngestSpiderFoot`,
+  `TestIngestSpiderFootRejectsNonArray` (pin pii/osint tagging, the affiliate-as-intel split,
+  injection-shaped data never in a summary, non-array rejected). Verified in the `golang:1.26.11`
+  container: gofmt clean, `go vet ./agent/`, full `go build ./...`, `go test ./agent/ ./db/`
+  green. **Remaining for SpiderFoot:** per-module API-key wiring + an optional on-demand
+  SpiderFoot web UI for operators; TOR/dark-web modules stay off until egress can be gated.
+  PHASE6 doc updated (SpiderFoot → first slice built). Next in the track: Sliver C2.

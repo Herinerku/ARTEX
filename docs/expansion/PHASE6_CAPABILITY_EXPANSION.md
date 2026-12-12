@@ -1,8 +1,9 @@
 # ARTEX Expansion — Phase 6: Capability expansion (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) — design
 
 **Status:** BloodHound first slice **built** (ingest + collector + skill; on-demand Neo4j
-analysis still to add); SpiderFoot / Sliver spec only; Ghidra/RE already covered by `rea`.
-Four operator-requested capabilities, ruled against
+analysis still to add) and SpiderFoot first slice **built** (ingest + collector + skill;
+per-module keys + optional web UI still to add); Sliver spec only; Ghidra/RE already covered
+by `rea`. Four operator-requested capabilities, ruled against
 [`CAPABILITIES-BOUNDARY.md`](../../CAPABILITIES-BOUNDARY.md) and specced for integration. The
 boundary verdict for all four is **in-scope** — the doc explicitly lists command-and-control,
 AD/identity attack paths, and reverse engineering as first-class capabilities (§In scope,
@@ -49,7 +50,24 @@ The sections below specify only what is *tool-specific* on top of this spine.
 
 ---
 
-## 1. SpiderFoot — identity / PII / breach OSINT (ADD)
+## 1. SpiderFoot — identity / PII / breach OSINT (first slice BUILT)
+
+**Built:** the SpiderFoot collector baked (pinned to upstream commit `0f815a20` — not the
+2021 v4.0 tag, whose deps no longer build on Python 3.12; HEAD's pins install clean, 230
+modules import, `sf.py -M` is the build smoke); a `spiderfoot-json` ingest format + parser
+(`agent/scan_ingest.go` `readSpiderFootJSON`/`addSpiderFoot`) over `sf.py -o json` (a JSON
+array of `{generated,type,data,module,source}`) that records one `tool_output` fact per
+in-scope event, tagged **pii** or **osint**. People/PII/breach events ARE recorded (operator
+decision: PII on by default), bound to the authorized seed; SpiderFoot's own third-party
+pivots (`Affiliate` / `Co-Hosted` / `Similar-domain` event types) are intel only —
+`notable.affiliate`, never a fact. Facts-only (no asset; new infra hosts stay bbot/subfinder's
+lane), untrusted-data-safe (discovered values kept only in the quoted fact detail; only
+SpiderFoot's own event-type/module names reach a summary). `skills/spiderfoot/SKILL.md` leads
+with the scope/PII/TOR-off gates. Guardrail tests (`TestIngestSpiderFoot`,
+`TestIngestSpiderFootRejectsNonArray`) pin the pii/osint tagging, the affiliate-as-intel split,
+and that injection-shaped result data never reaches a summary. **Remaining:** per-module key
+wiring + an optional on-demand SpiderFoot web UI for operators; TOR/dark-web modules stay off
+until egress can be gated.
 
 **What:** `smicallef/spiderfoot` (25.4k★, **MIT**, Python, 200+ modules, YAML correlation
 engine, can drive nmap/whatweb/dnstwist, TOR for dark-web sources). Takes one seed (IP,
