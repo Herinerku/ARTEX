@@ -316,8 +316,10 @@ and docs (`PHASE1_SCANNERS.md`, this file).
 
 **Next — Phase 5 (Toolsmith) stage 4 (provenance + opt-in promotion) is the active thread.**
 Stage 1 (`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`), **stage 2 (the
-dispatched `toolsmith` agent role, `b851a953`)**, and **stage 3 (sandbox isolation — built,
-uncommitted at this write)** are done — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Stage 2
+dispatched `toolsmith` agent role, `b851a953`)**, and **stage 3 (sandbox isolation, `b9c43c8f`)**
+are done — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). A parallel **Phase 6 capability-
+expansion track** (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) is **spec'd, not built** — see
+[`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md). Stage 2
 added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
 **dispatch seam** that ARTEX lacked: `add_intent` now carries an optional `lane`, and the engine
 routes a `lane="toolsmith"` intent to the role (falling back to the worker when no toolsmith
@@ -534,4 +536,22 @@ snapshot.
   container (gofmt clean, `go vet ./agent/`, `go test ./agent/ -run Toolsmith|IntentLane`).
   Unprivileged userns is blocked under the local colima Docker, so stage 3 runs fall back there;
   the live operator-run dry-run on a userns-capable host is still pending. PHASE5 doc updated
-  (stage 3 → BUILT). Next: stage 4 (provenance + opt-in promotion).
+  (stage 3 → BUILT). Committed and pushed to the fork as `b9c43c8f`. Next: stage 4 (provenance +
+  opt-in promotion).
+- **2026-12-12** — **Phase 6 capability-expansion track spec'd** (operator-requested; working
+  tree, uncommitted) — new [`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md).
+  Ruled SpiderFoot, BloodHound, Ghidra/RE, and Sliver C2 against the boundary: **all in-scope**
+  (C2, AD paths, RE are explicit at §In-scope 43–49), so the work is spine-integration, not
+  permission. Honest reconciliation of existing coverage: **Ghidra/RE is already present** via
+  the `rea` skill (host MCP, Ghidra provider) — recommend deepening `rea`/`edr-bypass-re`/
+  `patch-diff` rather than a second integration; **SpiderFoot overlaps baked `bbot-recon`** —
+  specced as the identity/PII/breach-OSINT complement to BBOT's infra breadth, not a duplicate.
+  Shared integration spine documented once (baked tool/on-demand service + skill + a
+  `scan_ingest` format + inherited proxy/scope-gate/trace/kill). Operator decision recorded:
+  **SpiderFoot people/PII modules ON by default** — kept defensible by binding collection to
+  authorized scope (BBOT-style `scope_distance` + the dial-time target gate; out-of-scope pivots
+  are intel-only, never queried or recorded), with TOR/dark-web modules off until egress can be
+  gated. BloodHound = cleanest new add (collector + on-demand Neo4j + `bloodhound-json`). Sliver
+  C2 = highest risk: in-scope only via a traced, scope-bound, kill-switch-teardown adapter (never
+  a thin CLI-over-Bash path, which would be a §4 bypass and forfeit ARTEX's audit moat). Nothing
+  built; sequencing is Ghidra(done) → BloodHound → SpiderFoot → Sliver.
