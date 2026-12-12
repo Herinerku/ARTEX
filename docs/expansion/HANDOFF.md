@@ -321,8 +321,9 @@ are done — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). A parallel **Phas
 expansion track** (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) is underway — see
 [`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md). **BloodHound and SpiderFoot
 first slices are built** (each: ingest format + parser + baked collector + skill; BloodHound's
-on-demand Neo4j analysis and SpiderFoot's per-module keys/web-UI still to add); Sliver C2 remains
-spec'd; Ghidra/RE is already covered by `rea`. Stage 2
+on-demand Neo4j analysis and SpiderFoot's per-module keys/web-UI still to add); Sliver C2's
+**Stage 1 control spine is built** (the `c2` adapter — trace + scope-gate + kill-teardown — with a
+stub backend; live gRPC C2 deferred to later stages); Ghidra/RE is already covered by `rea`. Stage 2
 added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
 **dispatch seam** that ARTEX lacked: `add_intent` now carries an optional `lane`, and the engine
 routes a `lane="toolsmith"` intent to the role (falling back to the worker when no toolsmith
@@ -601,3 +602,30 @@ snapshot.
   green. **Remaining for SpiderFoot:** per-module API-key wiring + an optional on-demand
   SpiderFoot web UI for operators; TOR/dark-web modules stay off until egress can be gated.
   PHASE6 doc updated (SpiderFoot → first slice built). Next in the track: Sliver C2.
+- **2026-12-12** — **Built Sliver C2 Stage 1: the control spine** (working tree, uncommitted).
+  Sliver is the highest-risk capability; per PHASE6 §4 it ships spine-first — the trace / scope /
+  kill-teardown plumbing must exist and be tested *before* any live C2. Stage 1 delivers exactly
+  that, with **no live C2 and no gRPC dependency**. New `c2` package (`c2/c2.go`): a `Backend`
+  interface (what a real teamserver client implements), a `StubBackend` (active ops return
+  `ErrNoBackend`; read-only `ListSessions` empty), and an `Adapter` enforcing the three
+  non-negotiable contracts in code — (1) every op emits a before/after `db.Activity` (new kinds
+  `c2_implant`/`c2_listener`/`c2_task`/`c2_result`/`c2_teardown`, no migration; target-derived
+  values quoted in detail, never a summary); (2) `Dial` fails closed without a gated dialer and
+  `StartListener` gates the bind address first (prod wraps `intercept.PinnedDialer("sliver",true)`
+  + `targetScope`); (3) `Teardown` stops tasking (then `ErrTornDown`) → self-destructs sessions →
+  stops listeners → closes, ordered + idempotent, triggered by `WatchAndTeardown` only on a
+  terminal cause (`TerminalForTeardown` treats the pause codes from `agent/cancelcause.go` as
+  non-terminal). Engine seam: `Engine.RegisterTaskTeardown` (`server/engine.go`) attaches the
+  watcher as a task-owned goroutine that `StopTask` cancels + joins, so teardown completes before
+  the runtime is torn down (reuses the existing `registerTaskRoutines`/`runTaskRoutine` join; no
+  new registry needed — the key finding from the seam audit was that none existed). Tests
+  (`c2/c2_test.go`, 8): lifecycle tracing, output-not-in-summary, listener gate-refusal,
+  dial-fails-closed, teardown order/idempotency/tasking-refused, terminal-vs-pause watch, real
+  abort-code classification, stub-refuses-but-traces. Verified in the `golang:1.26.11` container:
+  gofmt clean, `go vet ./c2/`, full `go build ./...` (server engine change compiles),
+  `go test ./c2/` green. **Deferred (NOT built):** the real Sliver gRPC backend + `sliverpb`, the
+  on-demand teamserver (compose overlay), implant provenance (→ Phase 5 stage 4), the
+  worker/orchestration tool surface that calls the adapter, and any live implant generation. PHASE6
+  §4 updated (Stage 1 built; original design notes moved to §4a). Next Sliver stage: wire the
+  adapter to a worker/orchestration tool + a real (initially minimal) backend behind the stub, then
+  exercise teardown against a lab target.

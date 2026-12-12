@@ -257,6 +257,26 @@ func runTaskRoutine(rt *taskRuntime, fn func(context.Context)) {
 	}()
 }
 
+// RegisterTaskTeardown attaches fn as a task-owned goroutine on an already-running
+// task: fn receives the task runtime context and should block until it ends, then
+// run its cleanup. StopTask cancels that context (with the delete/shutdown cause)
+// and waits for fn to return, so a registered teardown always completes before the
+// task's runtime is torn down. Returns false when the task has no live runtime (so
+// no stray runtime is created) or the engine is draining. This is the seam a C2
+// adapter uses to wire (*c2.Adapter).WatchAndTeardown into the kill path.
+func (e *Engine) RegisterTaskTeardown(taskID string, fn func(context.Context)) bool {
+	e.runtimeMu.Lock()
+	rt := e.runtimes[taskID]
+	if rt == nil || e.draining {
+		e.runtimeMu.Unlock()
+		return false
+	}
+	rt.wg.Add(1)
+	e.runtimeMu.Unlock()
+	runTaskRoutine(rt, fn)
+	return true
+}
+
 // Wait blocks until the task goroutines registered at the moment of the call,
 // and every admitted task operation, have finished, or until ctx ends. It
 // refuses new registrations and new beginTaskOperation calls first. Goroutines

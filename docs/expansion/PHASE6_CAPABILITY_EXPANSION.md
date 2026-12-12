@@ -2,8 +2,9 @@
 
 **Status:** BloodHound first slice **built** (ingest + collector + skill; on-demand Neo4j
 analysis still to add) and SpiderFoot first slice **built** (ingest + collector + skill;
-per-module keys + optional web UI still to add); Sliver spec only; Ghidra/RE already covered
-by `rea`. Four operator-requested capabilities, ruled against
+per-module keys + optional web UI still to add); Sliver C2 **Stage 1 control spine built** (c2
+adapter: trace + scope-gate + kill-teardown, with a stub backend; live C2 deferred); Ghidra/RE
+already covered by `rea`. Four operator-requested capabilities, ruled against
 [`CAPABILITIES-BOUNDARY.md`](../../CAPABILITIES-BOUNDARY.md) and specced for integration. The
 boundary verdict for all four is **in-scope** — the doc explicitly lists command-and-control,
 AD/identity attack paths, and reverse engineering as first-class capabilities (§In scope,
@@ -171,7 +172,43 @@ answered by the added capability; still no egress; Evidence-id provenance preser
 
 ---
 
-## 4. Sliver C2 — command-and-control (ADD — highest risk; gated on spine plumbing)
+## 4. Sliver C2 — command-and-control (Stage 1 control spine BUILT; live C2 deferred)
+
+**Built (Stage 1 — the control spine, no live C2, no gRPC dependency):** a new `c2` package
+(`c2/c2.go`) with the `Backend` interface a real teamserver client will implement, a
+`StubBackend` that performs no live operations (active ops return `ErrNoBackend`; read-only
+`ListSessions` is empty), and an `Adapter` that enforces the integration contract below in code,
+independent of any backend:
+- **Trace (contract #1):** every op emits a `db.Activity` before and after via an injected emit
+  (wired to `Engine.emitActivity`) — new kinds `c2_implant` / `c2_listener` / `c2_task` /
+  `c2_result` / `c2_teardown`, no DB migration. Target-derived values (task output, session
+  remote) stay in the quoted JSON detail, never a summary.
+- **Scope (contract #2):** the adapter's `Dial` fails closed with no gated dialer configured, and
+  `StartListener` runs an injected `Gate` on the bind address first — a refused address never
+  reaches the backend and is not tracked. In prod `Dial`/`Gate` wrap `intercept.PinnedDialer(
+  "sliver", true)` + the task's `targetScope`.
+- **Kill-teardown (contract #3):** `Teardown` stops tasking (further tasking calls return
+  `ErrTornDown`), self-destructs tracked sessions, then stops tracked listeners — in that order —
+  then closes the backend; it is idempotent. `WatchAndTeardown(ctx, causeCode)` runs it iff the
+  cancellation cause is terminal; `TerminalForTeardown` treats the pause causes from
+  `agent/cancelcause.go` as non-terminal (a suspended engagement is resumable). The engine seam is
+  `Engine.RegisterTaskTeardown` (`server/engine.go`), which attaches the watcher as a task-owned
+  goroutine that `StopTask` cancels and joins, so teardown always completes before the task's
+  runtime is torn down.
+
+Guardrail tests (`c2/c2_test.go`): lifecycle tracing (before+after per op), result output kept out
+of summaries, listener gate-refusal, dial-fails-closed, teardown order + idempotency + tasking
+refused after, terminal-vs-pause watch behaviour, the real abort-code classification, and the stub
+refusing-but-tracing. Verified: gofmt clean, `go vet ./c2/`, full `go build ./...`,
+`go test ./c2/` green.
+
+**Deferred to later stages (explicitly NOT built):** the real Sliver gRPC backend + `sliverpb`
+protobufs (a large new dependency), the on-demand teamserver service (compose overlay), implant
+provenance (ties to Phase 5 stage 4), the worker/orchestration tool surface that calls the adapter,
+and any live implant generation. The spine exists and is tested first, per the contract below;
+nothing live ships until it is wired through and exercised against a lab target.
+
+## 4a. Sliver C2 — original design notes (highest risk; gated on spine plumbing)
 
 **What:** `BishopFox/sliver`, a cross-platform adversary-emulation C2 (implants over
 mTLS/HTTP(S)/DNS/WireGuard, a teamserver, sessions/beacons, post-ex tasking). This is the
