@@ -305,6 +305,16 @@ RUN pip install --no-cache-dir --break-system-packages \
 # itself may exit non-zero while still producing a complete report).
 RUN pip install --no-cache-dir --break-system-packages sslyze==7.0.0 \
     && sslyze --help >/dev/null
+# bloodhound-ce-python: the BloodHound Community Edition AD collector (dirkjanm's
+# ingestor, format bloodhound-json, skill bloodhound). Pure-Python (impacket/ldap3,
+# already satisfied), so no build flag in the slim runtime; pinned, upgrade deliberately.
+# It enumerates an in-scope Active Directory over LDAP/SMB and writes BloodHound v6
+# collection JSON, which ingest_scan_output parses into high-value AD facts. It reaches
+# the DC directly (LDAP/SMB, not the HTTP recording proxy) and the scope gate still
+# applies — see the skill. The attack-path analysis (BloodHound CE + Neo4j) is a separate
+# on-demand service, not baked here. --help exits 0 and smoke-tests the install.
+RUN pip install --no-cache-dir --break-system-packages bloodhound-ce==1.9.1 \
+    && bloodhound-ce-python --help >/dev/null
 # llm-inject: ARTEX's own adaptive prompt-injection probe (format llm-injection-json,
 # skill llm-inject-scan). Stdlib-only Python, so no pip and no build flag; it reaches the
 # target LLM endpoint through the recording proxy via the standard *_PROXY env, and ARTEX's

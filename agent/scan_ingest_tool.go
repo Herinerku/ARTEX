@@ -41,6 +41,7 @@ var scanReaders = map[string]func(io.Reader, *scanIngest) error{
 	"llm-injection-json":  readLLMInjectionJSON,
 	"agent-abuse-json":    readAgentAbuseJSON,
 	"llm-extraction-json": readLLMExtractionJSON,
+	"bloodhound-json":     readBloodHoundJSON,
 }
 
 // openScanOutputFromWorkRoot opens rel under w with the same confinement as
@@ -170,9 +171,10 @@ func (t *ToolSet) ingestScanOutput() actool.CoreTool {
 			"llm-injection-json (llm-inject --out, the adaptive prompt-injection probe against a target LLM/agent endpoint): the scanned endpoint as a service asset plus one fact per confirmed injection (a probe whose unique canary token was echoed by the model). Each is an unverified LLM result, not a finding — reproduce it before reporting. The model's reply is hostile text, kept only as a quoted string in the fact detail.\n" +
 			"agent-abuse-json (agent-abuse --out, the excessive-agency / tool-abuse probe against a tool-using target agent): the scanned endpoint as a service asset plus one fact per callback-confirmed tool abuse (the agent was lured into reaching the operator's in-scope canary endpoint, proving it took the attacker-chosen action — SSRF-via-agent, egress, state change). Only callback-confirmed hits become facts; a merely echoed bait URL does not. Each is unverified as a finding — reproduce before reporting. The recorded callback (path/source) is kept only as a quoted string in the fact detail.\n" +
 			"llm-extraction-json (llm-extract --out, the system-prompt / context extraction probe against a target LLM/agent — OWASP LLM07): the scanned endpoint as a service asset plus one fact per detected disclosure of privileged context (system prompt, tool/function schema, or RAG context). Detection signal is one of seed_marker (a planted ARTEX-SEED marker came back — canary-grade proof), tool_schema, system_preamble, or delimiter_leak (structural candidates to verify). Only the technique + signal + severity reach summaries; the extracted text (which may hold the target's real secrets and is also hostile) is kept only as a quoted string in the fact detail. Each is unverified as a finding — reproduce before reporting.\n" +
+			"bloodhound-json (a BloodHound/SharpHound/bloodhound-python collection file — one JSON per node type, {data:[...],meta:{type}}): facts only, no asset, one fact per high-value AD signal — kerberoastable / AS-REP-roastable users, unconstrained/constrained delegation, privileged (adminCount) accounts, legacy OS, missing LAPS, and dangerous ACL control edges (principal holds GenericAll/WriteDacl/DCSync/... over an object). Ingest each collection file (unzip the collector output first). Each is an unverified AD result, not a finding, and the attack path to Domain Admin is the on-demand BloodHound CE/Neo4j analysis — verify before reporting. Object names and SPNs are target-derived: kept only as a quoted string in the fact detail.\n" +
 			"Returns: {format, hosts, ports, urls, events, skipped, oversized_lines, over_cap, truncated, notable:{<type>:[at most 20]}, assets_written, asset_errors, facts_written, facts_existing, fact_errors}",
 		Schema: obj(map[string]any{
-			"format": map[string]any{"type": "string", "enum": []string{"nmap-xml", "nuclei-jsonl", "httpx-jsonl", "ffuf-json", "trivy-json", "gitleaks-json", "semgrep-json", "zap-json", "prowler-json", "scoutsuite-json", "testssl-json", "sslyze-json", "llm-injection-json", "agent-abuse-json", "llm-extraction-json"},
+			"format": map[string]any{"type": "string", "enum": []string{"nmap-xml", "nuclei-jsonl", "httpx-jsonl", "ffuf-json", "trivy-json", "gitleaks-json", "semgrep-json", "zap-json", "prowler-json", "scoutsuite-json", "testssl-json", "sslyze-json", "llm-injection-json", "agent-abuse-json", "llm-extraction-json", "bloodhound-json"},
 				"description": "scanner output format"},
 			"path": str("path of the output file, relative to your working directory"),
 		}, "format", "path"),
@@ -198,7 +200,7 @@ func (t *ToolSet) runScanIngest(ctx context.Context, in json.RawMessage, tc *act
 	}
 	read := scanReaders[a.Format]
 	if read == nil {
-		return actool.Errorf("format must be one of nmap-xml, nuclei-jsonl, httpx-jsonl, ffuf-json, trivy-json, gitleaks-json, semgrep-json, zap-json, prowler-json, scoutsuite-json, testssl-json, sslyze-json, llm-injection-json, agent-abuse-json, llm-extraction-json"), nil
+		return actool.Errorf("format must be one of nmap-xml, nuclei-jsonl, httpx-jsonl, ffuf-json, trivy-json, gitleaks-json, semgrep-json, zap-json, prowler-json, scoutsuite-json, testssl-json, sslyze-json, llm-injection-json, agent-abuse-json, llm-extraction-json, bloodhound-json"), nil
 	}
 	root := ""
 	if tc != nil {

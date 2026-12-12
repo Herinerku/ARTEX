@@ -1,6 +1,8 @@
 # ARTEX Expansion — Phase 6: Capability expansion (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) — design
 
-**Status:** spec only (nothing built). Four operator-requested capabilities, ruled against
+**Status:** BloodHound first slice **built** (ingest + collector + skill; on-demand Neo4j
+analysis still to add); SpiderFoot / Sliver spec only; Ghidra/RE already covered by `rea`.
+Four operator-requested capabilities, ruled against
 [`CAPABILITIES-BOUNDARY.md`](../../CAPABILITIES-BOUNDARY.md) and specced for integration. The
 boundary verdict for all four is **in-scope** — the doc explicitly lists command-and-control,
 AD/identity attack paths, and reverse engineering as first-class capabilities (§In scope,
@@ -88,7 +90,18 @@ refuses); API keys never appear in output; TOR modules off.
 
 ---
 
-## 2. BloodHound — Active Directory attack paths (ADD — cleanest new capability)
+## 2. BloodHound — Active Directory attack paths (first slice BUILT)
+
+**Built:** the `bloodhound-ce-python` collector baked (pinned `bloodhound-ce==1.9.1`,
+pure-Python, `--help` smoke); a `bloodhound-json` ingest format + parser
+(`agent/scan_ingest.go` `readBloodHoundJSON`/`addBloodHound`) that turns a collection file
+into one `tool_output` fact per high-value signal — kerberoastable / AS-REP-roastable /
+delegation / privileged (adminCount) / legacy-OS / missing-LAPS / dangerous ACL control edge
+(principal `--Right-->` object), target-derived names kept quoted; `skills/bloodhound/SKILL.md`
+with authorization/scope/credential gates. Guardrail tests pin the signals, krbtgt exclusion,
+dangerous-rights filtering, and clean-host→no-fact. **Remaining:** the on-demand BloodHound CE
++ Neo4j service (compose profile) for reachability graphing to Domain Admin — the ingest facts
+surface the individual edges; Neo4j adds the path chaining.
 
 **What:** AD/identity attack-path mapping. A collector (SharpHound / `bloodhound-python`)
 enumerates the directory (users, groups, ACLs, sessions, GPOs, AD CS); BloodHound CE +

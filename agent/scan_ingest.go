@@ -2015,3 +2015,191 @@ func (s *scanIngest) addLLMExtract(rep llmExtractReport) {
 		s.Skipped += n
 	}
 }
+
+// ---- BloodHound collection JSON (SharpHound / bloodhound-python / bloodhound-ce) ----
+//
+// The AD collectors emit one JSON file per node type (users, computers, groups,
+// ...). Each file is {"data":[ {node}, ... ], "meta":{"type","count","version"}}.
+// A node carries typed Properties (lower-cased keys) plus an Aces array describing
+// who holds which right over it. We read only typed fields and emit one tool_output
+// fact per high-value AD signal — kerberoastable / AS-REP-roastable / delegation /
+// privileged accounts, legacy OS, and dangerous ACL edges (the "principal --Right-->
+// object" attack edges BloodHound graphs). The collected directory is target-derived
+// data: object names and SPNs are kept only inside the one Go-quoted fact detail, never
+// in a summary or notable item. Each is an unverified result, not a finding: the path
+// still has to be proven. The attack-path reachability computation (to Domain Admin) is
+// the on-demand BloodHound CE / Neo4j layer; this parser handles the collector output.
+
+// bhDangerousRights are the ACE rights that constitute an abusable control edge.
+var bhDangerousRights = map[string]bool{
+	"GenericAll": true, "GenericWrite": true, "WriteDacl": true, "WriteOwner": true,
+	"Owns": true, "AllExtendedRights": true, "ForceChangePassword": true, "AddMember": true,
+	"AddKeyCredentialLink": true, "ReadLAPSPassword": true, "ReadGMSAPassword": true,
+	"DCSync": true, "GetChanges": true, "GetChangesAll": true, "AddAllowedToAct": true,
+}
+
+type bhProps struct {
+	Name                    string `json:"name"`
+	AdminCount              bool   `json:"admincount"`
+	HasSPN                  bool   `json:"hasspn"`
+	DontReqPreAuth          bool   `json:"dontreqpreauth"`
+	UnconstrainedDelegation bool   `json:"unconstraineddelegation"`
+	TrustedToAuth           bool   `json:"trustedtoauth"`
+	Sensitive               bool   `json:"sensitive"`
+	Enabled                 *bool  `json:"enabled"`
+	OperatingSystem         string `json:"operatingsystem"`
+	HasLAPS                 *bool  `json:"haslaps"`
+}
+
+type bhAce struct {
+	PrincipalSID  string `json:"PrincipalSID"`
+	PrincipalType string `json:"PrincipalType"`
+	RightName     string `json:"RightName"`
+	IsInherited   bool   `json:"IsInherited"`
+}
+
+type bhNode struct {
+	ObjectIdentifier string  `json:"ObjectIdentifier"`
+	Properties       bhProps `json:"Properties"`
+	Aces             []bhAce `json:"Aces"`
+}
+
+type bhCollection struct {
+	Data []bhNode `json:"data"`
+	Meta struct {
+		Type    string `json:"type"`
+		Count   int    `json:"count"`
+		Version int    `json:"version"`
+	} `json:"meta"`
+}
+
+// bhLegacyOS reports whether an operatingsystem string names an out-of-support
+// Windows release (keyed on typed substrings, not free-form interpretation).
+func bhLegacyOS(os string) bool {
+	os = strings.ToLower(os)
+	for _, old := range []string{"2000", "2003", "2008", "xp", "vista", "windows 7", "windows 8", "2012"} {
+		if strings.Contains(os, old) {
+			return true
+		}
+	}
+	return false
+}
+
+// readBloodHoundJSON decodes one BloodHound collection file and records a fact per
+// high-value signal. Nodes are walked in file order; a malformed file is an error,
+// an unknown meta.type still has its Aces scanned for control edges.
+func readBloodHoundJSON(r io.Reader, s *scanIngest) error {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return errors.New("not a BloodHound collection file")
+	}
+	var c bhCollection
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return errors.New("not a BloodHound collection file")
+	}
+	if c.Meta.Type == "" && c.Data == nil {
+		return errors.New("not a BloodHound collection file")
+	}
+	typ := strings.ToLower(strings.TrimSpace(c.Meta.Type))
+	for _, n := range c.Data {
+		if s.full() {
+			return nil
+		}
+		s.addBloodHound(typ, n)
+	}
+	return nil
+}
+
+// addBloodHound emits the high-value facts for one collected node. krbtgt is
+// skipped for roasting signals (it always has an SPN by design).
+func (s *scanIngest) addBloodHound(typ string, n bhNode) {
+	name := strings.TrimSpace(n.Properties.Name)
+	short := strings.ToLower(name)
+	if i := strings.IndexByte(short, '@'); i > 0 {
+		short = short[:i]
+	}
+
+	emit := func(signal, sev, human string, detail map[string]any) {
+		if s.full() {
+			return
+		}
+		s.Events++
+		s.note("ad", signal+" ("+sev+")")
+		if detail == nil {
+			detail = map[string]any{}
+		}
+		detail["type"] = typ
+		detail["signal"] = signal
+		detail["name"] = name
+		s.fact(fmt.Sprintf("bloodhound: %s (severity %s); unverified AD result", human, sev), detail)
+	}
+
+	switch typ {
+	case "users":
+		if n.Properties.HasSPN && short != "krbtgt" {
+			emit("kerberoastable", "high", "kerberoastable user account (service principal name set)",
+				map[string]any{"adminCount": n.Properties.AdminCount, "enabled": n.Properties.Enabled})
+		}
+		if n.Properties.DontReqPreAuth {
+			emit("asrep_roastable", "high", "AS-REP roastable user (Kerberos pre-auth not required)", nil)
+		}
+		if n.Properties.UnconstrainedDelegation {
+			emit("unconstrained_delegation", "high", "user trusted for unconstrained delegation", nil)
+		}
+		if n.Properties.TrustedToAuth {
+			emit("constrained_delegation", "medium", "user configured for constrained delegation (trusted-to-auth)", nil)
+		}
+		if n.Properties.AdminCount {
+			emit("privileged_account", "low", "privileged account (adminCount set)",
+				map[string]any{"sensitive": n.Properties.Sensitive})
+		}
+	case "computers":
+		if n.Properties.UnconstrainedDelegation {
+			emit("unconstrained_delegation", "high", "computer trusted for unconstrained delegation", nil)
+		}
+		if n.Properties.TrustedToAuth {
+			emit("constrained_delegation", "medium", "computer configured for constrained delegation (trusted-to-auth)", nil)
+		}
+		if n.Properties.HasLAPS != nil && !*n.Properties.HasLAPS {
+			emit("no_laps", "low", "computer without LAPS (local admin password not managed)", nil)
+		}
+		if bhLegacyOS(n.Properties.OperatingSystem) {
+			emit("legacy_os", "medium", "computer running an out-of-support operating system",
+				map[string]any{"os": n.Properties.OperatingSystem})
+		}
+	}
+
+	// Dangerous control edges apply to every node type: principal --Right--> object.
+	edges := 0
+	for _, a := range n.Aces {
+		if edges >= scanResourceCap {
+			break
+		}
+		if !bhDangerousRights[a.RightName] {
+			continue
+		}
+		edges++
+		if s.full() {
+			return
+		}
+		s.Events++
+		s.note("ad", "edge:"+a.RightName)
+		s.fact(fmt.Sprintf("bloodhound: %s holds %s over a %s object; unverified AD attack edge",
+			strings.ToLower(defaultStr(a.PrincipalType, "principal")), a.RightName, defaultStr(typ, "AD")),
+			map[string]any{"type": typ, "signal": "acl_edge", "right": a.RightName,
+				"principal_sid": a.PrincipalSID, "principal_type": a.PrincipalType,
+				"object": name, "inherited": a.IsInherited})
+	}
+}
+
+// defaultStr returns v, or fallback when v is empty after trimming.
+func defaultStr(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}

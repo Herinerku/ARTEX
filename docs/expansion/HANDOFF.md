@@ -318,8 +318,10 @@ and docs (`PHASE1_SCANNERS.md`, this file).
 Stage 1 (`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`), **stage 2 (the
 dispatched `toolsmith` agent role, `b851a953`)**, and **stage 3 (sandbox isolation, `b9c43c8f`)**
 are done — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). A parallel **Phase 6 capability-
-expansion track** (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) is **spec'd, not built** — see
-[`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md). Stage 2
+expansion track** (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) is underway — see
+[`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md). **BloodHound first slice is
+built** (ingest format + parser + baked collector + skill; on-demand Neo4j analysis still to
+add); SpiderFoot/Sliver remain spec'd; Ghidra/RE is already covered by `rea`. Stage 2
 added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
 **dispatch seam** that ARTEX lacked: `add_intent` now carries an optional `lane`, and the engine
 routes a `lane="toolsmith"` intent to the role (falling back to the worker when no toolsmith
@@ -555,3 +557,22 @@ snapshot.
   C2 = highest risk: in-scope only via a traced, scope-bound, kill-switch-teardown adapter (never
   a thin CLI-over-Bash path, which would be a §4 bypass and forfeit ARTEX's audit moat). Nothing
   built; sequencing is Ghidra(done) → BloodHound → SpiderFoot → Sliver.
+- **2026-12-12** — **Built the BloodHound first slice (Phase 6)** (working tree, uncommitted).
+  New `bloodhound-json` scan-ingest format: `readBloodHoundJSON`/`addBloodHound` in
+  `agent/scan_ingest.go` parse a BloodHound/SharpHound/bloodhound-python collection file
+  (`{data:[...],meta:{type}}`) into one `tool_output` fact per high-value AD signal —
+  kerberoastable (SPN; krbtgt excluded), AS-REP-roastable, unconstrained/constrained delegation,
+  privileged (adminCount), legacy OS, missing LAPS, and dangerous ACL control edges (principal
+  holds GenericAll/WriteDacl/DCSync/ForceChangePassword/… over an object). Facts-only (no asset),
+  deterministic, untrusted-data-safe (object names/SPNs kept only in the quoted fact detail;
+  verified by the shared `checkScanFacts`). Registered in the `scanReaders` map + the
+  `ingest_scan_output` enum/validation/description (`agent/scan_ingest_tool.go`). Collector baked
+  in the `Dockerfile`: `bloodhound-ce==1.9.1` (`bloodhound-ce-python`, pure-Python, `--help`
+  smoke — pip install + command validated in a `python:3.12-slim` container). New
+  `skills/bloodhound/SKILL.md` (authorization/scope/credential gates → collect → ingest → graph
+  on-demand → prove the path). Tests: `TestIngestBloodHoundUsers/Computers/RejectsNonCollection`
+  (pin the signals, krbtgt exclusion, dangerous-rights-only edges, clean-host→no-fact). Verified
+  in the `golang:1.26.11` container: gofmt clean, `go vet ./agent/`, full `go build ./...`,
+  `go test ./agent/ ./db/` green. **Remaining for BloodHound:** the on-demand BloodHound CE +
+  Neo4j service (compose profile) for reachability graphing to Domain Admin. PHASE6 doc updated
+  (BloodHound → first slice built). Next in the track: SpiderFoot, then Sliver.
