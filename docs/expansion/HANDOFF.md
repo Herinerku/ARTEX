@@ -320,8 +320,9 @@ dispatched `toolsmith` agent role, `b851a953`)**, and **stage 3 (sandbox isolati
 are done — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). A parallel **Phase 6 capability-
 expansion track** (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) is underway — see
 [`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md). **BloodHound and SpiderFoot
-first slices are built** (each: ingest format + parser + baked collector + skill; BloodHound's
-on-demand Neo4j analysis and SpiderFoot's per-module keys/web-UI still to add); Sliver C2's
+first slices are built** (each: ingest format + parser + baked collector + skill). **BloodHound is
+feature-complete** (its on-demand CE + Neo4j analysis stack now ships at `analysis/bloodhound/`);
+SpiderFoot's per-module keys/web-UI still to add. Sliver C2's
 **Stage 1 control spine is built** (the `c2` adapter — trace + scope-gate + kill-teardown — with a
 stub backend; live gRPC C2 deferred to later stages); Ghidra/RE is already covered by `rea`. Stage 2
 added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
@@ -629,3 +630,18 @@ snapshot.
   §4 updated (Stage 1 built; original design notes moved to §4a). Next Sliver stage: wire the
   adapter to a worker/orchestration tool + a real (initially minimal) backend behind the stub, then
   exercise teardown against a lab target.
+- **2026-12-12** — **Built BloodHound Stage 2: the on-demand analysis stack** (working tree,
+  uncommitted) — completes BloodHound for Phase 6. New `analysis/bloodhound/docker-compose.yml`
+  + `README.md`: an operator-local, offline BloodHound CE + Neo4j console (adapted from the
+  Apache-2.0 SpecterOps reference — `postgres:18`, `neo4j:4.4.42`, `specterops/bloodhound`, all
+  bound to `127.0.0.1`, DB ports unpublished). It is deliberately NOT an ARTEX runtime overlay and
+  makes NO target contact: it only graphs data already collected and uploaded, so the operator can
+  run the Shortest-Path-to-Domain-Admins queries the per-edge ingest facts can't show on their own.
+  README covers bring-up, retrieving the one-time admin password from the container logs, uploading
+  the collection zip (UI File Ingest / `POST /api/v2/file-upload`), the path queries, and
+  `down -v` teardown (the graph holds collected AD data). `skills/bloodhound/SKILL.md` §3 rewritten
+  to point at the stack with the concrete workflow. Credentials are the public upstream defaults,
+  acceptable only because nothing is exposed off localhost (README says to override before shared
+  use). Verified: `docker compose -f analysis/bloodhound/docker-compose.yml config` valid. PHASE6
+  updated (BloodHound → feature-complete). Remaining Phase 6 work: SpiderFoot keys/web-UI, and the
+  Sliver live stages.

@@ -72,11 +72,22 @@ SPNs stay quoted in the fact detail.
 ## 3. Graph reachability (on-demand analysis)
 
 The collector finds the pieces; computing the *path* to Domain Admin is the on-demand
-BloodHound CE + Neo4j service (a compose profile / operator-started service, not baked
-into the hot image). When it is available: import the same collection files, then run the
-built-in queries (Shortest Paths to Domain Admins, paths from Owned principals, etc.).
-If it is not running in this deployment, say so — the ingested facts already surface the
-individual edges; the reachability chaining is what Neo4j adds.
+BloodHound CE + Neo4j console. It is an **operator-local, offline** stack — it only graphs
+data already collected, makes no target contact, and is deliberately separate from the
+ARTEX runtime. It ships at `analysis/bloodhound/` (compose file + README):
+
+```bash
+docker compose -f analysis/bloodhound/docker-compose.yml up -d
+# retrieve the one-time admin password, then open http://127.0.0.1:8080
+docker compose -f analysis/bloodhound/docker-compose.yml logs bloodhound | grep -i "Initial Password"
+```
+
+Upload the same collection `.zip` (Administration → File Ingest, or `POST /api/v2/file-upload`),
+then run the built-in path queries — **Shortest Paths to Domain Admins**, paths from Owned
+principals, paths to High Value Targets. When done, tear the stack down with
+`down -v` (it holds collected AD data — see the README). If the stack is not running in this
+deployment, say so — the ingested facts already surface the individual edges; the
+reachability chaining is what this console adds.
 
 ## 4. Turn into evidence
 

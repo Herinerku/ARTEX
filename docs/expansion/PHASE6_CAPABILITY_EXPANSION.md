@@ -1,7 +1,7 @@
 # ARTEX Expansion — Phase 6: Capability expansion (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) — design
 
-**Status:** BloodHound first slice **built** (ingest + collector + skill; on-demand Neo4j
-analysis still to add) and SpiderFoot first slice **built** (ingest + collector + skill;
+**Status:** BloodHound **feature-complete** (ingest + collector + skill + on-demand CE/Neo4j
+analysis stack) and SpiderFoot first slice **built** (ingest + collector + skill;
 per-module keys + optional web UI still to add); Sliver C2 **Stage 1 control spine built** (c2
 adapter: trace + scope-gate + kill-teardown, with a stub backend; live C2 deferred); Ghidra/RE
 already covered by `rea`. Four operator-requested capabilities, ruled against
@@ -118,9 +118,14 @@ into one `tool_output` fact per high-value signal — kerberoastable / AS-REP-ro
 delegation / privileged (adminCount) / legacy-OS / missing-LAPS / dangerous ACL control edge
 (principal `--Right-->` object), target-derived names kept quoted; `skills/bloodhound/SKILL.md`
 with authorization/scope/credential gates. Guardrail tests pin the signals, krbtgt exclusion,
-dangerous-rights filtering, and clean-host→no-fact. **Remaining:** the on-demand BloodHound CE
-+ Neo4j service (compose profile) for reachability graphing to Domain Admin — the ingest facts
-surface the individual edges; Neo4j adds the path chaining.
+dangerous-rights filtering, and clean-host→no-fact. **Stage 2 also built:** the on-demand
+BloodHound CE + Neo4j console as an operator-local, offline analysis stack at `analysis/bloodhound/`
+(compose file + README; adapted from the Apache-2.0 SpecterOps reference — postgres:18,
+neo4j:4.4.42, specterops/bloodhound, all 127.0.0.1-bound). It graphs data already collected (no
+target contact, not an ARTEX runtime overlay): bring it up, upload the collection zip, run the
+Shortest-Path-to-Domain-Admins queries, tear down with `down -v`. The skill's §3 points at it. The
+ingest facts surface the individual edges; this console adds the path chaining. **BloodHound is now
+feature-complete for Phase 6.**
 
 **What:** AD/identity attack-path mapping. A collector (SharpHound / `bloodhound-python`)
 enumerates the directory (users, groups, ACLs, sessions, GPOs, AD CS); BloodHound CE +

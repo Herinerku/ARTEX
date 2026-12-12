@@ -1,0 +1,84 @@
+# ARTEX on-demand BloodHound Community Edition analysis stack (skill: bloodhound).
+#
+# This is an OPERATOR-LOCAL, OFFLINE ANALYSIS stack, NOT part of the ARTEX runtime:
+#   - It only analyzes AD data ARTEX has ALREADY collected and that you upload here.
+#     It performs no collection and makes NO contact with any target.
+#   - Do NOT layer it onto docker-compose.yml and do NOT attach it to the ARTEX
+#     network. It is a separate console the operator runs on their own machine:
+#       docker compose -f analysis/bloodhound/docker-compose.yml up -d
+#     then open http://127.0.0.1:8080 and upload the collection .zip (see README.md).
+#   - All ports bind to 127.0.0.1 only (upstream default, kept). The database ports
+#     are not published at all.
+#
+# Adapted from the Apache-2.0 SpecterOps reference
+# (github.com/SpecterOps/BloodHound examples/docker-compose). Pin BLOODHOUND_TAG to a
+# release digest for a reproducible analysis environment rather than :latest.
+#
+# SECURITY: the credentials below are the PUBLIC upstream defaults. They are only
+# acceptable because nothing is published beyond 127.0.0.1 and no DB port is exposed.
+# Set NEO4J_SECRET / POSTGRES_PASSWORD in a .env file before using this on any host
+# where localhost is not solely yours.
+name: artex-bloodhound
+
+services:
+  app-db:
+    image: docker.io/library/postgres:18
+    environment:
+      - PGUSER=${POSTGRES_USER:-bloodhound}
+      - POSTGRES_USER=${POSTGRES_USER:-bloodhound}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-bloodhoundcommunityedition}
+      - POSTGRES_DB=${POSTGRES_DB:-bloodhound}
+    # DB port intentionally NOT published.
+    volumes:
+      - artex-bh-postgres-data:/var/lib/postgresql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-bloodhound} -d ${POSTGRES_DB:-bloodhound} -h 127.0.0.1 -p 5432",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  graph-db:
+    image: docker.io/library/neo4j:4.4.42
+    environment:
+      - NEO4J_AUTH=${NEO4J_USER:-neo4j}/${NEO4J_SECRET:-bloodhoundcommunityedition}
+      - NEO4J_dbms_allow__upgrade=${NEO4J_ALLOW_UPGRADE:-true}
+    # Bolt + HTTP bound to localhost only.
+    ports:
+      - 127.0.0.1:${NEO4J_DB_PORT:-7687}:7687
+      - 127.0.0.1:${NEO4J_WEB_PORT:-7474}:7474
+    volumes:
+      - artex-bh-neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -O /dev/null -q http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  bloodhound:
+    image: docker.io/specterops/bloodhound:${BLOODHOUND_TAG:-latest}
+    environment:
+      - bhe_disable_cypher_complexity_limit=${bhe_disable_cypher_complexity_limit:-false}
+      - bhe_enable_cypher_mutations=${bhe_enable_cypher_mutations:-false}
+      - bhe_graph_query_memory_limit=${bhe_graph_query_memory_limit:-2}
+      - bhe_database_connection=user=${POSTGRES_USER:-bloodhound} password=${POSTGRES_PASSWORD:-bloodhoundcommunityedition} dbname=${POSTGRES_DB:-bloodhound} host=app-db
+      - bhe_neo4j_connection=neo4j://${NEO4J_USER:-neo4j}:${NEO4J_SECRET:-bloodhoundcommunityedition}@graph-db:7687/
+      - bhe_recreate_default_admin=${bhe_recreate_default_admin:-false}
+      - bhe_graph_driver=${GRAPH_DRIVER:-neo4j}
+    # Web UI bound to localhost only (override host/port via .env if you must).
+    ports:
+      - ${BLOODHOUND_HOST:-127.0.0.1}:${BLOODHOUND_PORT:-8080}:8080
+    depends_on:
+      app-db:
+        condition: service_healthy
+      graph-db:
+        condition: service_healthy
+
+volumes:
+  artex-bh-neo4j-data:
+  artex-bh-postgres-data:
