@@ -314,18 +314,24 @@ Snapshot as committed: KEV `2026.11.30` (1,810 entries), EPSS model `v2026.06.15
 `agent/tools.go`, `agent/tools_insert.go`, new `agent/cve_intel_tool.go` + two agent tests,
 and docs (`PHASE1_SCANNERS.md`, this file).
 
-**Next — Phase 5 (Toolsmith) stage 3 (sandbox isolation) is the active thread.** Stage 1
-(`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`) and **stage 2 (the dispatched
-`toolsmith` agent role, committed and pushed as `b851a953`)** are done — see
-[`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Stage 2 added a new agent type
-(`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a **dispatch seam** that ARTEX
-lacked: `add_intent` now carries an optional `lane`, and the engine routes a `lane="toolsmith"`
-intent to the role (falling back to the worker when no toolsmith runtime is available). The
-remaining increments: **stage 3 (active)** — a separate throwaway sandbox container / network
-namespace for generated tools, so a synthesized tool can only reach the network through the
-same egress gate but runs with its own filesystem/process isolation; **stage 4** — provenance +
-opt-in promotion. The live operator-run dry-run (per PHASE5 §Verification) is still pending.
-Veil (operator-egress anonymity) remains a parallel open front, not started.
+**Next — Phase 5 (Toolsmith) stage 4 (provenance + opt-in promotion) is the active thread.**
+Stage 1 (`toolforge` safety-gated runner + `toolsmith` skill, `e06a185c`), **stage 2 (the
+dispatched `toolsmith` agent role, `b851a953`)**, and **stage 3 (sandbox isolation — built,
+uncommitted at this write)** are done — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). Stage 2
+added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
+**dispatch seam** that ARTEX lacked: `add_intent` now carries an optional `lane`, and the engine
+routes a `lane="toolsmith"` intent to the role (falling back to the worker when no toolsmith
+runtime is available). Stage 3 wraps `toolforge run` in a **bubblewrap** sandbox
+(filesystem/PID isolation; `/app`+keys never mounted; `--share-net` keeps egress on the gated
+recording-proxy path), entirely in `tools/toolforge/toolforge.py` + the Dockerfile — **no Go
+change**, since the role already runs `toolforge run` via the skill. Mode is a deploy control
+(`TOOLFORGE_SANDBOX` auto|require|off): `auto` sandboxes when userns works and otherwise falls
+back + records; `require` fails closed. The remaining increment: **stage 4** — engagement-scoping
+provenance metadata + the reviewed-PR path to promote a proven tool into the image. The heavier
+container/microVM isolation stays deferred (would need the Docker socket the safety pass
+forbids). The live operator-run dry-run (per PHASE5 §Verification) is still pending — userns is
+blocked under the local colima Docker, so stage 3 runs fall back there. Veil (operator-egress
+anonymity) remains a parallel open front, not started.
 
 **Done and on the fork — Phase 4 (LLM/AI red-team track) is feature-complete.** The scanner
 track is complete (TLS double-covered, CVE output KEV/EPSS-prioritized); Phase 4 treats a
@@ -506,3 +512,26 @@ snapshot.
   clean HEAD — a colima bind-mount/exec gotcha, unrelated to this change). PHASE5 doc updated
   (stage 2 → BUILT). Committed and pushed to the fork as `b851a953`. Next: stage 3 (sandbox
   container). Live dry-run (operator-run) still pending per PHASE5 §Verification.
+- **2026-12-11** — Built **Phase 5 toolsmith stage 3: sandbox isolation** (working tree,
+  uncommitted). `toolforge run` now wraps the generated tool in a **bubblewrap** sandbox —
+  unprivileged userns, no daemon, no root — with filesystem + PID + IPC isolation (read-only
+  `/usr`+`/etc` root with merged-usr symlinks reproduced, tmpfs `/tmp`, work dir bound rw) while
+  `/app` and `/app/keys` are **never mounted in**, so a generated tool can't read the server's
+  key material or see its processes. The **network namespace is shared** (`--share-net`) on
+  purpose, so the tool's HTTP still rides the in-process recording proxy via `*_PROXY` and the
+  egress gate still applies — no new egress path. Mode is a **deploy control** (`--sandbox` /
+  `TOOLFORGE_SANDBOX` = auto|require|off, decided with the user): `auto` (default) sandboxes
+  when a runtime userns probe passes and otherwise falls back to the in-container gated run and
+  **records** that stronger isolation was unavailable; `require` fails closed; `off` disables it.
+  Entirely in `tools/toolforge/toolforge.py` + `Dockerfile` (adds `bubblewrap`) + the skill /
+  `toolsmith` prompt-seed wording — **no Go dispatch change** (the role already runs `toolforge
+  run` via the skill); only the prompt-seed test marker moved. Verified: `toolforge --selftest`
+  (now also asserts the bwrap argv — `/app` never mounted, `--share-net`, caps dropped — and the
+  fail-safe mode resolution) passes; the three fallback paths behave (auto→run+notice,
+  require→refuse, off→direct) on macOS where there's no bwrap; and in a Linux container a
+  sandboxed probe finds `/app` absent + the key unreadable (`FileNotFoundError`) while `--sandbox
+  off` reads it, proving the sandbox closes the gap. Go side green in the `golang:1.26.11`
+  container (gofmt clean, `go vet ./agent/`, `go test ./agent/ -run Toolsmith|IntentLane`).
+  Unprivileged userns is blocked under the local colima Docker, so stage 3 runs fall back there;
+  the live operator-run dry-run on a userns-capable host is still pending. PHASE5 doc updated
+  (stage 3 → BUILT). Next: stage 4 (provenance + opt-in promotion).

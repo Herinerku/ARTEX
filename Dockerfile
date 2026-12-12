@@ -284,6 +284,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3-impacket python3-paramiko python3-scapy rpcbind sqlite3 xxd \
       hashcat hydra john ncrack openssh-client ssh-audit sshpass \
       bsdextrautils procps \
+      bubblewrap \
     && rm -rf /var/lib/apt/lists/*
 # Python packages needed by agent-generated scripts
 RUN pip install --no-cache-dir --break-system-packages \
@@ -327,12 +328,19 @@ RUN set -eux; \
 # toolforge: ARTEX's toolsmith safety-gated runner (skill toolsmith). Stdlib-only Python,
 # no pip. The agent writes a bespoke tool, `toolforge check`s it against the refused /
 # spine-stripping categories, and `toolforge run`s it only if the pass allows — it never
-# bypasses a gate. Default-on; --selftest proves the safety rules at build.
+# bypasses a gate. Stage 3 adds a bubblewrap sandbox (installed above) around `run`:
+# filesystem/PID isolation with a shared net namespace, so the tool can't read /app/keys
+# but its HTTP still rides the recording proxy. Default-on; --selftest proves the safety
+# rules + sandbox arg composition at build. The `bwrap --version` smoke is best-effort:
+# unprivileged userns is usually unavailable inside the build, and the sandbox mode
+# fails safe at runtime (auto falls back + records; set TOOLFORGE_SANDBOX=require to
+# enforce it on a host that supports userns).
 COPY tools/toolforge/toolforge.py /opt/toolforge/toolforge.py
 RUN set -eux; \
     chmod 0755 /opt/toolforge/toolforge.py; \
     ln -s /opt/toolforge/toolforge.py /usr/local/bin/toolforge; \
-    toolforge --selftest >/dev/null
+    toolforge --selftest >/dev/null; \
+    bwrap --version >/dev/null 2>&1 || echo "note: bwrap present; userns unavailable at build time (runtime sandbox fails safe)"
 # agent-abuse: ARTEX's excessive-agency / tool-abuse probe (format agent-abuse-json,
 # skill agent-abuse-scan). Stdlib-only Python, no pip. It proves the dangerous escalation
 # beyond prompt-injection — the target agent taking an attacker-chosen action — via a

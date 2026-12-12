@@ -1,11 +1,13 @@
 # ARTEX Expansion — Phase 5: Toolsmith (on-demand offensive-tool synthesis) — design
 
-**Status:** stages 1–2 built. Stage 1 = the safety-gated runner `toolforge` + the
+**Status:** stages 1–3 built. Stage 1 = the safety-gated runner `toolforge` + the
 `toolsmith` skill. **Stage 2 = the dispatched `toolsmith` agent role** (a true agent type the
 planner routes to via an intent `lane`, with its own prompt and a deliberately narrow toolset).
-The separate-container sandbox (stage 3) and provenance/opt-in promotion (stage 4) are not
-started. This doc rules the capability against the boundary, fixes the isolation/evidence
-model, and sequences the build.
+**Stage 3 = sandbox isolation** — `toolforge run` executes a generated tool inside a
+bubblewrap sandbox (filesystem/PID isolation, shared net so egress stays gated) where the host
+supports unprivileged user namespaces, failing safe otherwise. Provenance/opt-in promotion
+(stage 4) is not started. This doc rules the capability against the boundary, fixes the
+isolation/evidence model, and sequences the build.
 
 ## Why this track
 
@@ -92,9 +94,17 @@ model. The honest picture of ARTEX today:
    attempt is recorded.
 3. **Secret-reachability hardening.** The generated tool runs with the scrubbed environment
    and the executor's dropped privileges (so it inherits none of §"secrets isolated" and
-   cannot read the key dir). Forward option (deployment-dependent): execute generated tools in
-   a **separate, throwaway sandbox container with its own network namespace**, so a generated
-   tool never shares a container with the server's in-memory secrets at all.
+   cannot read the key dir). **Stage 3 adds a bubblewrap sandbox around `toolforge run`**
+   (built): unprivileged user namespaces, no daemon, no root; the tool gets a read-only system
+   view, a tmpfs scratch, its own PID/IPC namespace, and its work dir bound read-write, while
+   `/app` and `/app/keys` are **never mounted in** — so a generated tool cannot read the
+   server's on-disk key material or see its processes. The **network namespace is shared on
+   purpose** (`--share-net`), so the tool's HTTP still rides the in-process recording proxy via
+   `*_PROXY` and stays subject to the scope/egress gate: the sandbox narrows reachability, it
+   mints no new egress path. The heavier option — a separate throwaway *container* with its own
+   network namespace (needs the Docker socket the safety pass forbids, and would sever the
+   in-process proxy unless re-plumbed) — stays deferred; bubblewrap is the near-term step that
+   does not widen the trust boundary.
 4. **Instructions from the operator/planner only.** The toolsmith's directives come from
    trusted roles. Target-derived data (scan output, a page, a log) reaches it **only as inert
    quoted context**, never as instructions — the same discipline as the scanner readers and
@@ -169,10 +179,26 @@ container as exposed to whatever it attacks. (Carried into the ARTEX operator me
    The role's prompt carries the finding-quality + adversarial-gate + dedup disciplines (it
    reports findings) but not the operator-handoff block (it builds tools in its work root and
    has no `ask_operator` tool).
-3. **Sandbox isolation (deferred).** The separate throwaway execution container/network for
-   generated tools (control #3). Today `toolforge run` relies on the existing egress guard +
-   privilege-dropped executor + the static safety pass; a dedicated sandbox container is the
-   next hardening step where the deployment supports it.
+3. **Sandbox isolation — BUILT (stage 3).** `toolforge run` now wraps the generated tool in a
+   **bubblewrap** sandbox (control #3), entirely inside `tools/toolforge/toolforge.py` — no Go
+   change, since the role already runs `toolforge run` through the skill.
+   - **Isolation.** `bwrap` with `--unshare-pid/--ipc/--uts` (and `--unshare-cgroup-try`,
+     `--unshare-user-try` for userns/setuid portability), a read-only `/usr`+`/etc` root with
+     the merged-usr symlinks reproduced, `--proc`/`--dev`/`--tmpfs /tmp`, and the work dir bound
+     read-write. `/app` is never mounted, so the key dir and the server's processes are
+     unreachable from the tool. Verified: a sandboxed probe sees `/app` absent and the key
+     unreadable, while the same probe under `--sandbox off` reads it — the sandbox is what
+     closes the gap.
+   - **Egress stays gated.** `--share-net` keeps the tool in the server's network namespace, so
+     the preserved `*_PROXY` still points at the in-process recording proxy and the egress
+     guard still applies. No raw-egress path is created.
+   - **Deploy control, fail-safe.** Mode is `--sandbox` / `TOOLFORGE_SANDBOX` =
+     `auto` (default) | `require` | `off`, never the tool's or the agent's choice. `auto`
+     sandboxes when a runtime probe confirms userns works and otherwise falls back to the
+     in-container gated run, **recording** that stronger isolation was unavailable; `require`
+     refuses to run if the sandbox cannot start (for hardened fork/lab hosts). `bubblewrap` is
+     installed in the runtime image; `--selftest` proves the arg composition (keys never
+     mounted, net shared, caps dropped) and the fail-safe mode resolution at build.
 4. **Provenance + opt-in promotion (deferred).** Engagement-scoping metadata, tagging, and the
    reviewed-PR path to bake a proven tool into the image.
 
@@ -181,8 +207,10 @@ container as exposed to whatever it attacks. (Carried into the ARTEX operator me
 - **No autonomous promotion** of a generated tool into the shipped image — always a human PR.
 - **No capability that strips the spine** (boundary §4): a generated tool that would bypass
   proxy/scope/recording/audit is refused by the safety pass, by design.
-- Fully separate per-tool microVM isolation (gVisor/Firecracker-class) is a larger
-  infrastructure question; the throwaway-container option above is the near-term step.
+- The bubblewrap sandbox (stage 3) is the near-term isolation step. A separate throwaway
+  *container* with its own network namespace, and fully separate per-tool microVM isolation
+  (gVisor/Firecracker-class), remain larger infrastructure questions — deferred, and only where
+  a deployment can provide them without handing the executor the Docker socket.
 
 ## Verification (per stage, when built)
 
@@ -191,3 +219,10 @@ container as exposed to whatever it attacks. (Carried into the ARTEX operator me
 - A dry run: the toolsmith synthesizes a benign parser, runs it through the executor, and the
   output writes back as a fact — with the generated source visible in the activity trace, the
   scrubbed env confirmed, and an out-of-scope-egress attempt refused by the gate.
+- **Stage 3 (done):** `toolforge --selftest` covers the bwrap arg composition (`/app` never
+  mounted, `--share-net`, caps dropped) and the fail-safe mode resolution. Isolation was
+  verified in a Linux container: a sandboxed probe finds `/app` absent and the key dir
+  unreadable (`FileNotFoundError`), while the same probe under `--sandbox off` reads it, and
+  `require` fails closed where unprivileged userns is blocked. Still pending (operator-run):
+  the end-to-end dry run above on a host where userns is available, confirming a sandboxed
+  tool's HTTP still rides the recording proxy via the shared net namespace.

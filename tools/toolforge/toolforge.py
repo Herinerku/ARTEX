@@ -8,18 +8,33 @@ control the Phase 5 design (docs/expansion/PHASE5_TOOLSMITH.md) makes mandatory 
 any generated code runs: a pre-execution **safety pass** over the generated source that
 refuses code which would step outside the spine — bypass the recording proxy / scope gate,
 read ARTEX's secrets, escape the sandbox, persist, self-propagate, destroy, or disable
-ARTEX's own controls. It is a best-effort static backstop, not a sandbox: the egress guard,
-the privilege-dropped executor, and operator-only tasking are the real containment; this
-catches the obvious spine-stripping attempts and makes the agent's intent auditable.
+ARTEX's own controls. The static pass is a best-effort backstop, not the containment by
+itself: the egress guard, the privilege-dropped executor, and operator-only tasking are the
+real controls; this catches the obvious spine-stripping attempts and makes the agent's
+intent auditable.
+
+Stage 3 (sandbox isolation) adds a second layer to `run`: when the deployment supports it,
+the generated tool executes inside a **bubblewrap** sandbox — unprivileged user namespaces,
+no daemon, no root — with filesystem + PID + IPC isolation, so it cannot read ARTEX's
+on-disk key material (`/app/keys` is never mounted in) or see the server's processes. The
+**network namespace is shared on purpose** so the tool's HTTP still rides the in-process
+recording proxy via *_PROXY and stays subject to the scope/egress gate: the sandbox narrows
+reachability, it mints no new egress path.
 
 Subcommands:
   toolforge check --file tool.py            # static safety pass; exit 0 = allow, 2 = reject
   toolforge run   --file tool.py [-- args]  # run ONLY if the pass allows; else refuse
-  toolforge --selftest                      # offline self-check of the safety rules
+  toolforge --selftest                      # offline self-check of the safety rules + sandbox
 
 `run` executes the file with a secret-scrubbed environment (defense-in-depth over the
 server's own env scrub) while preserving the *_PROXY variables, so the tool's own HTTP
 still rides the recording proxy. It never bypasses or relaxes any ARTEX gate.
+
+The sandbox mode is a deploy control (--sandbox / TOOLFORGE_SANDBOX: auto|require|off),
+never something the generated tool or the agent chooses. `auto` (default) sandboxes when the
+kernel allows unprivileged userns and otherwise falls back to the in-container gated run,
+recording that stronger isolation was unavailable; `require` refuses to run if the sandbox
+cannot start; `off` disables it (debugging / unsupported hosts).
 """
 
 from __future__ import annotations
@@ -28,6 +43,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -122,6 +138,79 @@ def _interpreter(path: str) -> list[str]:
     return [path]  # rely on the file's own shebang / executable bit
 
 
+# ---- sandbox backend (stage 3) ---------------------------------------------
+#
+# Filesystem + PID + IPC isolation around a generated tool via bubblewrap (bwrap):
+# unprivileged user namespaces, no daemon, no root. The tool gets a read-only view of the
+# system dirs, a private tmpfs for /tmp, its own PID/IPC namespace, and its working
+# directory bound read-write. Crucially, ARTEX's app dir and key material (/app, /app/keys)
+# are NEVER mounted in, so a generated tool cannot read the server's on-disk secrets or see
+# its processes. The NETWORK namespace is SHARED (--share-net) on purpose: the tool's HTTP
+# must still ride the in-process recording proxy via *_PROXY and stay subject to the
+# scope/egress gate. This narrows a generated tool's reach; it mints no new egress path.
+
+_BWRAP = "bwrap"
+
+
+def _sandbox_mode(explicit: str | None) -> str:
+    """Resolve the sandbox mode: explicit --sandbox wins, else TOOLFORGE_SANDBOX, else
+    'auto'. An unrecognized value falls back to 'auto' (fail-safe, never 'off')."""
+    mode = (explicit or os.environ.get("TOOLFORGE_SANDBOX") or "auto").strip().lower()
+    return mode if mode in ("auto", "require", "off") else "auto"
+
+
+def _bwrap_available() -> bool:
+    """True iff bwrap exists AND a sandbox can actually start on this host. A restricted
+    container host (seccomp/userns disabled, and no setuid bwrap) may block it even when the
+    binary is installed, so we probe with the SAME root mounts as the real run — a minimal
+    mount set would fail to resolve the interpreter's dynamic linker and give a false
+    negative — and actually exec the interpreter inside it."""
+    if not shutil.which(_BWRAP):
+        return False
+    try:
+        probe = [_BWRAP, "--unshare-user-try", "--unshare-pid",
+                 "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+                 *_root_binds(), "--", sys.executable, "-I", "-c", ""]
+        p = subprocess.run(probe, capture_output=True, timeout=10)
+        return p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _root_binds() -> list[str]:
+    """Read-only system dirs for the sandbox root. Binds /usr and /etc, and reproduces the
+    merged-usr symlinks (/bin /sbin /lib /lib64) so the interpreter resolves — without ever
+    exposing /app or /app/keys."""
+    args: list[str] = []
+    for p in ("/usr", "/etc"):
+        if os.path.isdir(p):
+            args += ["--ro-bind", p, p]
+    for p in ("/bin", "/sbin", "/lib", "/lib64"):
+        if os.path.islink(p):
+            args += ["--symlink", os.readlink(p), p]
+        elif os.path.isdir(p):
+            args += ["--ro-bind", p, p]
+    return args
+
+
+def _bwrap_argv(cmd: list[str], cwd: str) -> list[str]:
+    """Wrap `cmd` in a bwrap sandbox: fs/PID/IPC isolation, shared net (egress stays gated),
+    the working dir bound read-write, /app never mounted. Env is inherited from the parent
+    (we pass the already-scrubbed _run_env to subprocess), so no --setenv is needed."""
+    return [
+        _BWRAP,
+        "--unshare-user-try",               # userns when available, setuid-bwrap otherwise
+        "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
+        "--share-net",                      # keep the gated egress path (recording proxy)
+        "--die-with-parent", "--new-session",
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+        *_root_binds(),
+        "--bind", cwd, cwd,                 # the agent's work root (not a secret)
+        "--chdir", cwd,
+        "--", *cmd,
+    ]
+
+
 # ---- subcommands ------------------------------------------------------------
 
 def _read(path: str) -> str:
@@ -152,16 +241,38 @@ def cmd_run(args) -> int:
         for f in verdict["findings"]:
             print(f"  - [{f['category']}] {f['note']}: {f['match']}", file=sys.stderr)
         return 2
+    cwd = args.cwd or os.getcwd()
     cmd = _interpreter(args.file) + list(args.args or [])
+
+    # Stage 3: wrap the run in a bwrap sandbox when the deployment allows it. The mode is a
+    # deploy control, never the tool's choice; `require` fails closed, `auto` falls back to
+    # the in-container gated run and records that stronger isolation was unavailable.
+    mode = _sandbox_mode(args.sandbox)
+    sandboxed = False
+    if mode != "off":
+        if _bwrap_available():
+            cmd = _bwrap_argv(cmd, cwd)
+            sandboxed = True
+        elif mode == "require":
+            print("toolforge: REFUSED — sandbox required (TOOLFORGE_SANDBOX=require) but "
+                  "unprivileged user namespaces are unavailable here; not running ungated.",
+                  file=sys.stderr)
+            return 2
+        else:  # auto
+            print("toolforge: sandbox unavailable (no bwrap / userns blocked); running with "
+                  "in-container gating only — scrubbed env + privilege drop + recording proxy.",
+                  file=sys.stderr)
+
     try:
-        proc = subprocess.run(cmd, env=_run_env(), cwd=args.cwd or os.getcwd(),
+        proc = subprocess.run(cmd, env=_run_env(), cwd=cwd,
                               timeout=args.timeout, capture_output=True, text=True)
     except subprocess.TimeoutExpired:
         print(f"toolforge: the tool exceeded the {args.timeout}s timeout and was killed", file=sys.stderr)
         return 124
     sys.stdout.write(proc.stdout)
     sys.stderr.write(proc.stderr)
-    print(f"toolforge: safety pass OK; tool exited {proc.returncode}", file=sys.stderr)
+    print(f"toolforge: safety pass OK; {'sandboxed; ' if sandboxed else ''}tool exited {proc.returncode}",
+          file=sys.stderr)
     return proc.returncode
 
 
@@ -187,7 +298,25 @@ def _selftest() -> int:
     os.environ["SOME_API_KEY"] = "y"
     env = _run_env()
     assert "ARTEX_PG_PASSWORD" not in env and "SOME_API_KEY" not in env, env
-    print(f"selftest ok: allow-path + {len(cases)} reject categories + env scrub")
+
+    # sandbox (stage 3): mode resolution is fail-safe, and the composed bwrap argv isolates
+    # the filesystem/PID while keeping egress on the gated proxy path.
+    os.environ.pop("TOOLFORGE_SANDBOX", None)
+    assert _sandbox_mode(None) == "auto", "default mode must be auto"
+    assert _sandbox_mode("off") == "off" and _sandbox_mode("require") == "require"
+    assert _sandbox_mode("bogus") == "auto", "unknown mode must fail safe to auto"
+    os.environ["TOOLFORGE_SANDBOX"] = "require"
+    assert _sandbox_mode(None) == "require", "env must set the mode"
+    assert _sandbox_mode("off") == "off", "explicit --sandbox must win over env"
+    os.environ.pop("TOOLFORGE_SANDBOX", None)
+    argv = _bwrap_argv([sys.executable, "-I", "/work/tool.py"], "/work")
+    assert argv[0] == _BWRAP and "--share-net" in argv, "egress must stay on the shared netns"
+    assert "--unshare-pid" in argv and "--die-with-parent" in argv, argv
+    assert "--bind" in argv and "/work" in argv, "the work dir must be bound"
+    joined = " ".join(argv)
+    assert "/app" not in joined, "the app dir / key material must never be mounted into the sandbox"
+
+    print(f"selftest ok: allow-path + {len(cases)} reject categories + env scrub + sandbox argv")
     return 0
 
 
@@ -204,6 +333,10 @@ def main(argv=None) -> int:
     r.add_argument("--file", required=True)
     r.add_argument("--cwd", default=None, help="working directory for the run")
     r.add_argument("--timeout", type=int, default=120)
+    r.add_argument("--sandbox", default=None, choices=["auto", "require", "off"],
+                   help="sandbox mode (default auto, or TOOLFORGE_SANDBOX): auto = sandbox "
+                        "when userns is available else fall back and record; require = refuse "
+                        "if the sandbox cannot start; off = no sandbox")
     r.add_argument("args", nargs=argparse.REMAINDER, help="args after -- are passed to the tool")
     r.set_defaults(func=cmd_run)
 

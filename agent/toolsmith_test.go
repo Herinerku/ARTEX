@@ -113,7 +113,8 @@ func TestToolsmithPromptSeed(t *testing.T) {
 		"toolforge",                    // the mandatory gate
 		"mints no new privileged path", // the governing rule
 		"not registering a duplicate",  // dedup discipline (reports findings)
-		"backstop, not a sandbox",      // honest limit on the static gate
+		"backstop, not the whole",      // honest limit on the static gate (stage 3: + sandbox)
+		"bubblewrap sandbox",           // stage 3 containment layer is surfaced to the role
 	} {
 		if !strings.Contains(tmpl, marker) {
 			t.Errorf("toolsmith seed missing marker %q", marker)

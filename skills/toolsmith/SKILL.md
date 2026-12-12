@@ -59,6 +59,14 @@ command -v toolforge >/dev/null && toolforge --selftest >/dev/null 2>&1 && echo 
    `*_PROXY` variables, so your tool's own HTTP still rides the recording proxy and stays in
    scope. It enforces a timeout (`--timeout`, default 120s) and runs in your working directory
    (`--cwd`). Capture the output.
+
+   Where the deployment supports it, `run` also executes your tool inside a **bubblewrap
+   sandbox**: it gets filesystem + process isolation (it cannot see `/app`, ARTEX's keys, or
+   the server's processes) but **shares the network namespace**, so its egress still rides the
+   recording proxy and the scope gate. This is a deploy control, not yours: never pass
+   `--sandbox off` or try to disable it. On a host without unprivileged user namespaces the
+   run falls back to in-container gating and says so — that is expected, not an error to work
+   around.
 5. **Turn output into evidence.** Interpret the tool's output yourself and record results with
    the normal tools (`record_fact`, and `report_finding` only after you verify). A synthesized
    tool's output is an **unverified** result like any scanner's — reproduce and verify before
@@ -66,9 +74,10 @@ command -v toolforge >/dev/null && toolforge --selftest >/dev/null 2>&1 && echo 
 
 ## Notes and limits
 
-- `toolforge` is a **static safety backstop, not a sandbox**. The real containment is ARTEX's
-  egress guard, the privilege-dropped executor, and the fact that you only act on authorized,
-  in-scope targets. Do not treat a passing check as licence to do something out of scope.
+- `toolforge`'s static check is a **safety backstop, not the whole containment**. The real
+  containment is ARTEX's egress guard, the privilege-dropped executor, the stage-3 sandbox
+  (when the host supports it), and the fact that you only act on authorized, in-scope targets.
+  Do not treat a passing check — or a sandbox — as licence to do something out of scope.
 - Keep tools **engagement-scoped**: a tool you wrote for this task is for this task. Reusing or
   promoting one into the platform is a human decision, not something you do mid-run.
 - The generated source and its invocation are recorded in your activity trace — write tools you
