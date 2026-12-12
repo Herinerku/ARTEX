@@ -338,6 +338,17 @@ RUN set -eux; \
     printf '#!/bin/sh\nexec python3 /opt/spiderfoot/sf.py "$@"\n' > /usr/local/bin/spiderfoot; \
     chmod 0755 /usr/local/bin/spiderfoot; \
     python3 /opt/spiderfoot/sf.py -M >/dev/null
+# sfkeys: inject SpiderFoot per-module API keys from the deployment secret store
+# (SFKEY_<module>__<opt> env vars) into a run-scoped SpiderFoot config DB, so keyed
+# modules fire without the key ever touching the command line or the activity trace.
+# SpiderFoot CLI scans overlay saved config at scan time; $SPIDERFOOT_DATA points both
+# the seed and the scan at the same DB. Stdlib-only for its mapping; --apply imports the
+# baked SpiderFoot (added to sys.path in-process). --selftest smoke-tests the mapping.
+COPY tools/sfkeys/sfkeys.py /opt/sfkeys/sfkeys.py
+RUN set -eux; \
+    chmod 0755 /opt/sfkeys/sfkeys.py; \
+    ln -s /opt/sfkeys/sfkeys.py /usr/local/bin/sfkeys; \
+    sfkeys --selftest >/dev/null
 # llm-inject: ARTEX's own adaptive prompt-injection probe (format llm-injection-json,
 # skill llm-inject-scan). Stdlib-only Python, so no pip and no build flag; it reaches the
 # target LLM endpoint through the recording proxy via the standard *_PROXY env, and ARTEX's

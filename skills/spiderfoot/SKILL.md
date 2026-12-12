@@ -51,6 +51,22 @@ spiderfoot -s ceo@example.com -o json -q -x > sf/email.json
 - SpiderFoot's HTTP goes through the recording proxy and the scope gate bounds the hosts
   it will contact.
 
+**API-key modules (optional).** Keyless modules (DNS, certs, passive sources) run with no
+setup. To enable key-gated sources without putting the key on the command line (where it
+would land in the activity trace), supply one secret-store env var per option, named
+`SFKEY_<module>__<opt>` (e.g. `SFKEY_sfp_shodan__api_key`), then seed a run-scoped config
+DB with `sfkeys` before the scan — the CLI overlays saved config at scan time:
+
+```bash
+export SPIDERFOOT_DATA="$PWD/sf/sf-data"   # run-scoped; both seed and scan read this DB
+sfkeys --apply                             # seeds SFKEY_* into the config DB (keys only, no values logged)
+spiderfoot -s example.com -o json -q -x > sf/out.json
+```
+
+The keys only supply credentials; where SpiderFoot connects is unchanged, so the recording
+proxy and scope gate still bound every call. `sfkeys --list` shows which keys would be set
+(keys only). Keep key env vars out of anything you echo.
+
 ## 2. Ingest into facts
 
 Ingest the export with `ingest_scan_output`, format `spiderfoot-json` — do not read the
@@ -79,6 +95,14 @@ finding. A breach hit, an exposed credential, or a claimed affiliation must be
 corroborated before it is reported (confirm the source, check the value is current and
 actually tied to the target). Record exploration conclusions with `record_fact`; only
 `report_finding` after corroboration, citing the module and source so it is reproducible.
+
+## Operator web console (optional)
+
+For interactive work — manual scans, the correlation browser, SpiderFoot's native key
+settings — SpiderFoot's own web UI can be run on demand, bound to localhost
+(`spiderfoot -l 127.0.0.1:5001`); see `analysis/spiderfoot/README.md`. It is an operator
+convenience, not the automated path: UI scans stay in SpiderFoot until exported and
+ingested as `spiderfoot-json`, and the scope / PII / TOR gates still apply.
 
 ## Never
 

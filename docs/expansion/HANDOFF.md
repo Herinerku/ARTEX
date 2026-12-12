@@ -320,9 +320,10 @@ dispatched `toolsmith` agent role, `b851a953`)**, and **stage 3 (sandbox isolati
 are done — see [`PHASE5_TOOLSMITH.md`](PHASE5_TOOLSMITH.md). A parallel **Phase 6 capability-
 expansion track** (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) is underway — see
 [`PHASE6_CAPABILITY_EXPANSION.md`](PHASE6_CAPABILITY_EXPANSION.md). **BloodHound and SpiderFoot
-first slices are built** (each: ingest format + parser + baked collector + skill). **BloodHound is
-feature-complete** (its on-demand CE + Neo4j analysis stack now ships at `analysis/bloodhound/`);
-SpiderFoot's per-module keys/web-UI still to add. Sliver C2's
+first slices are built** (each: ingest format + parser + baked collector + skill). **BloodHound and
+SpiderFoot are feature-complete** — BloodHound's on-demand CE + Neo4j analysis stack ships at
+`analysis/bloodhound/`, and SpiderFoot now has `sfkeys` API-key wiring + an optional operator web
+console (`analysis/spiderfoot/`). Sliver C2's
 **Stage 1 control spine is built** (the `c2` adapter — trace + scope-gate + kill-teardown — with a
 stub backend; live gRPC C2 deferred to later stages); Ghidra/RE is already covered by `rea`. Stage 2
 added a new agent type (`agent/toolsmith.go`), a narrow toolset (`ToolsmithTools`), and a
@@ -645,3 +646,22 @@ snapshot.
   use). Verified: `docker compose -f analysis/bloodhound/docker-compose.yml config` valid. PHASE6
   updated (BloodHound → feature-complete). Remaining Phase 6 work: SpiderFoot keys/web-UI, and the
   Sliver live stages.
+- **2026-12-12** — **Built SpiderFoot Stage 2: API-key wiring + operator web UI** (working tree,
+  uncommitted) — completes SpiderFoot for Phase 6. New baked helper `tools/sfkeys/sfkeys.py`
+  (`sfkeys`): a `SFKEY_<module>__<opt>` secret-store convention (e.g. `SFKEY_sfp_shodan__api_key`)
+  maps to SpiderFoot's `module:opt` config and seeds a run-scoped config DB via
+  `SpiderFootDb.configSet`; the CLI overlays saved config at scan time
+  (`configUnserialize(dbh.configGet(), sfConfig)` in `sf.py`) and `$SPIDERFOOT_DATA` points both
+  the seed and the scan at the same DB — so keyed modules fire without the key ever hitting the
+  command line or the activity trace. Keys come only from env, are never printed (`--list` shows
+  keys only; `--apply` logs keys only), and `--selftest` guards the pure env→config mapping and the
+  no-value-leak property. The `--apply` path inserts `/opt/spiderfoot` (or `$SPIDERFOOT_HOME`) into
+  `sys.path` so it works under `python -I`. Baked in the `Dockerfile` (COPY + symlink +
+  `sfkeys --selftest` smoke). Optional operator web console documented at
+  `analysis/spiderfoot/README.md` (run the baked UI on `127.0.0.1:5001`; UI scans aren't
+  auto-ingested — export + `spiderfoot-json`; scope/PII/TOR gates still apply). `skills/spiderfoot/
+  SKILL.md` §1 gained the keyed-scan flow + a web-UI pointer. Egress is unchanged — keys only
+  supply credentials — so the recording proxy + scope gate still bound every call. Verified:
+  `python3 -I tools/sfkeys/sfkeys.py --selftest` passes and `--list` leaks no values (run on the
+  host; the SpiderFoot import is only on `--apply`, exercised in the image build smoke). PHASE6
+  updated (SpiderFoot → feature-complete). Remaining Phase 6 work: the Sliver live stages.

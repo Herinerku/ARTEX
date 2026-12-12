@@ -1,8 +1,8 @@
 # ARTEX Expansion — Phase 6: Capability expansion (SpiderFoot, BloodHound, Ghidra/RE, Sliver C2) — design
 
 **Status:** BloodHound **feature-complete** (ingest + collector + skill + on-demand CE/Neo4j
-analysis stack) and SpiderFoot first slice **built** (ingest + collector + skill;
-per-module keys + optional web UI still to add); Sliver C2 **Stage 1 control spine built** (c2
+analysis stack) and SpiderFoot **feature-complete** (ingest + collector + skill + `sfkeys` API-key
+wiring + optional operator web console); Sliver C2 **Stage 1 control spine built** (c2
 adapter: trace + scope-gate + kill-teardown, with a stub backend; live C2 deferred); Ghidra/RE
 already covered by `rea`. Four operator-requested capabilities, ruled against
 [`CAPABILITIES-BOUNDARY.md`](../../CAPABILITIES-BOUNDARY.md) and specced for integration. The
@@ -66,9 +66,15 @@ lane), untrusted-data-safe (discovered values kept only in the quoted fact detai
 SpiderFoot's own event-type/module names reach a summary). `skills/spiderfoot/SKILL.md` leads
 with the scope/PII/TOR-off gates. Guardrail tests (`TestIngestSpiderFoot`,
 `TestIngestSpiderFootRejectsNonArray`) pin the pii/osint tagging, the affiliate-as-intel split,
-and that injection-shaped result data never reaches a summary. **Remaining:** per-module key
-wiring + an optional on-demand SpiderFoot web UI for operators; TOR/dark-web modules stay off
-until egress can be gated.
+and that injection-shaped result data never reaches a summary. **Stage 2 also built:** per-module
+API-key wiring via the baked `sfkeys` helper (`tools/sfkeys/sfkeys.py`) — a `SFKEY_<module>__<opt>`
+secret-store convention seeds a run-scoped SpiderFoot config DB (CLI scans overlay saved config at
+scan time; `$SPIDERFOOT_DATA` points seed + scan at one DB), so keyed modules fire without the key
+touching the command line or the activity trace (keys are never echoed; `--selftest` guards the
+mapping). Plus an optional operator web console (run the baked UI on `127.0.0.1:5001`,
+`analysis/spiderfoot/README.md`). Keys still only supply credentials — egress is unchanged, so the
+proxy + scope gate still bound every call. **SpiderFoot is now feature-complete for Phase 6**;
+TOR/dark-web modules stay off until that egress can be gated.
 
 **What:** `smicallef/spiderfoot` (25.4k★, **MIT**, Python, 200+ modules, YAML correlation
 engine, can drive nmap/whatweb/dnstwist, TOR for dark-web sources). Takes one seed (IP,
